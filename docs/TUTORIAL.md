@@ -15,7 +15,7 @@
 
 ## Before you start
 
-You need Windows 10 or 11 (64-bit), Revit 2019 or newer, and Claude Desktop or Claude Code installed and signed in.
+You need Windows 10 or 11 (64-bit), Revit 2019 or newer, and at least one supported AI client. The ChatGPT Desktop option also needs the Codex CLI.
 
 Work on a **copy** of your model while you are learning.
 
@@ -79,7 +79,9 @@ An opening animation plays. Click it to skip.
 
 Revit 2019–2020 always use Routes.
 
-**3. Claude.** Keep **Claude Desktop** and/or **Claude Code** ticked.
+**3. Connect AI clients.** Tick any combination of **Claude Desktop**, **Claude Code**, **Codex**, and **ChatGPT Desktop (local plugin)**. Codex gets direct MCP entries in its user configuration. ChatGPT Desktop gets a local plugin installed through the Codex CLI. The plugin also appears in Codex because the two clients share local plugins.
+
+ChatGPT web and mobile cannot reach this offline local server. Use a local chat in ChatGPT Desktop. Your ChatGPT plan and workspace must allow local plugins; the installer cannot override those settings.
 
 ## Step 5: Preview and install
 
@@ -92,7 +94,7 @@ Revit 2019–2020 always use Routes.
 
 1. Start Revit and wait until pyRevit has loaded.
 2. Open a project.
-3. Start Claude.
+3. Start the AI client you selected.
 
 ## Step 7: Check the connection
 
@@ -105,6 +107,10 @@ claude mcp list
 ```
 
 Your entry should show **Connected**.
+
+**Codex:** run `codex mcp list`. The chosen method appears as `pyrevit` or `pyrevit-routes`.
+
+**ChatGPT Desktop:** after restarting, open Plugins and find **pyRevit MCP** under the local **pyRevit MCP by Tay Zar** marketplace. In a local chat, ask it to list Revit sessions or levels. If your ChatGPT workspace does not allow local plugins, use Codex or Claude instead.
 
 ## Step 8: First prompts
 
@@ -135,13 +141,13 @@ Launching a new Revit from Claude while others are open may report that it is no
 
 ## Uninstall
 
-Close Revit, quit Claude, run the EXE and click **Uninstall...**. The installer keeps a record on your PC of what it added.
+Close Revit, quit connected AI clients, run the EXE and click **Uninstall...**. The installer keeps a record on your PC of what it added.
 
 ### Remove what this installer added
 
 ![Uninstall](images/uninstall.png)
 
-- **MCP setup:** Claude entries, settings, extension and portable Python.
+- **MCP setup:** client entries, local ChatGPT plugin, settings, extension and portable Python.
 - **Also remove pyRevit:** also removes pyRevit versions this installer installed, and puts Revit back as before.
 
 ### Remove existing setup (installed another way)

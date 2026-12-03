@@ -1,3 +1,9 @@
+# v1.2.0
+
+- Added installer choices for Codex MCP entries and a local ChatGPT Desktop plugin.
+- The clean uninstaller removes only Codex entries and plugin components recorded by this installer.
+- ChatGPT web and mobile are outside the local plugin connection.
+
 # v1.1.0
 
 ## New

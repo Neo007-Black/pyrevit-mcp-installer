@@ -32,6 +32,7 @@ function Get-Paths {
         Data       = $data
         Python     = Join-Path $data 'python\python.exe'
         State      = Join-Path $data 'install-state.json'
+        ChatGPTMarketplace = Join-Path $data 'chatgpt-marketplace'
     }
 }
 
@@ -87,7 +88,9 @@ function Get-PyRevitAttachments([int[]]$Years) {
 
 # Folders a running Claude Desktop was started with (--user-data-dir).
 function Get-ClaudeDataDirsInUse {
-    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='Claude.exe'" -ErrorAction SilentlyContinue)) {
+    try { $processes = @(Get-CimInstance Win32_Process -Filter "Name='Claude.exe'" -ErrorAction Stop) }
+    catch { $processes = @() }
+    foreach ($p in $processes) {
         if ($p.CommandLine -match '--user-data-dir=(?:"([^"]+)"|(\S+))') { "$($Matches[1])$($Matches[2])" }
     }
 }
@@ -133,6 +136,45 @@ function Get-ClaudeCode {
     if (Test-Path -LiteralPath $local) { return $local }
     return $null
 }
+function Get-Codex {
+    $cmd = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
+    $result = Invoke-Tool $Cli $Arguments
+    $start = $result.StdOut.IndexOf('{')
+    if ($start -lt 0) { throw "Codex did not return JSON for $($Arguments -join ' ')." }
+    return ($result.StdOut.Substring($start) | ConvertFrom-Json)
+}
+
+function Get-ChatGPTPluginId { 'pyrevit-mcp-local@pyrevit-mcp-local' }
+
+function Write-ChatGPTPlugin($Servers) {
+    $root = (Get-Paths).ChatGPTMarketplace
+    $plugin = Join-Path $root 'plugins\pyrevit-mcp-local'
+    New-Item -ItemType Directory -Force $plugin | Out-Null
+    $manifest = [ordered]@{
+        '$schema' = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
+        name = 'pyrevit-mcp-local'; version = '1.0.0'
+        description = 'Connect local Revit sessions to ChatGPT Desktop using pyRevit MCP.'
+        author = @{ name = 'Tay Zar' }
+        extensions = @{ 'com.openai' = @{ interface = @{ displayName = 'pyRevit MCP'; shortDescription = 'Connect to Revit on this PC'; developerName = 'Tay Zar'; category = 'Productivity'; capabilities = @('Read', 'Write') } } }
+    }
+    Write-TextAtomic (Join-Path $plugin 'plugin.json') ($manifest | ConvertTo-Json -Depth 12)
+    $mcp = [ordered]@{ '$schema' = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'; mcpServers = [ordered]@{} }
+    foreach ($server in $Servers) {
+        $mcp.mcpServers[$server.Name] = [ordered]@{ type = 'stdio'; command = $server.Command; args = @($server.Args) }
+    }
+    Write-TextAtomic (Join-Path $plugin 'mcp.json') ($mcp | ConvertTo-Json -Depth 12)
+    $catalog = [ordered]@{
+        name = 'pyrevit-mcp-local'
+        interface = @{ displayName = 'pyRevit MCP by Tay Zar' }
+        plugins = @([ordered]@{ name = 'pyrevit-mcp-local'; source = @{ source = 'local'; path = './plugins/pyrevit-mcp-local' }; policy = @{ installation = 'AVAILABLE'; authentication = 'ON_USE' }; category = 'Productivity' })
+    }
+    Write-TextAtomic (Join-Path $root '.agents\plugins\marketplace.json') ($catalog | ConvertTo-Json -Depth 12)
+}
 
 # ---------- helpers ----------
 function Write-TextAtomic([string]$Path, [string]$Text) {
@@ -152,11 +194,13 @@ function Invoke-Tool([string]$File, [string[]]$Arguments, [switch]$AllowFailure)
                            -RedirectStandardOutput $out -RedirectStandardError $err
         $null = $p.Handle   # keeps ExitCode readable in Windows PowerShell 5.1
         while (-not $p.HasExited) { & $script:Pump; Start-Sleep -Milliseconds 150 }
-        $text = ((Get-Content -LiteralPath $out) + (Get-Content -LiteralPath $err)) -join "`n"
+        $stdout = (Get-Content -LiteralPath $out) -join "`n"
+        $stderr = (Get-Content -LiteralPath $err) -join "`n"
+        $text = (@($stdout, $stderr) | Where-Object { $_ }) -join "`n"
         if ($p.ExitCode -ne 0 -and -not $AllowFailure) {
             throw "$(Split-Path -Leaf $File) failed with exit code $($p.ExitCode). $text"
         }
-        [pscustomobject]@{ ExitCode = $p.ExitCode; Output = $text }
+        [pscustomobject]@{ ExitCode = $p.ExitCode; Output = $text; StdOut = $stdout; StdErr = $stderr }
     } finally {
         Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
     }
@@ -198,12 +242,12 @@ function Get-IniValue([string]$Path, [string]$Section, [string]$Key) {
 # ---------- install state (used by Uninstall) ----------
 function Read-State {
     $path = (Get-Paths).State
-    $state = [ordered]@{ desktop = @(); code = @(); routesBefore = $null; agentBefore = $null; python = $false; extension = $false
+    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); chatgptMarketplace = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
                          pyrevit = @(); addins = @(); appDataExisted = $null }
     if (Test-Path -LiteralPath $path) {
         $saved = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($k in @($state.Keys)) { if ($null -ne $saved.$k) { $state[$k] = $saved.$k } }
-        foreach ($k in 'desktop', 'code', 'pyrevit', 'addins') { $state[$k] = @($state[$k]) }
+        foreach ($k in 'desktop', 'code', 'codex', 'pyrevit', 'addins') { $state[$k] = @($state[$k]) }
     }
     return $state
 }
@@ -316,7 +360,7 @@ function Remove-FromUserPath([string]$Pattern) {
 function New-Step([string]$Text, [scriptblock]$Action, $Data) { [pscustomobject]@{ Text = $Text; Action = $Action; Data = $Data } }
 
 # Revit 2019-2020 always use the Routes method. Revit 2021+ can use Agent MCP, Routes, or both.
-function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false) {
+function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseCodex = $false, [bool]$UseChatGPT = $false) {
     $paths = Get-Paths
     $installed = @(Get-RevitVersions)
     $modern = @($installed | Where-Object { $_.Kind -eq 'Modern' -and $Years -contains $_.Year } | ForEach-Object { $_.Year })
@@ -460,7 +504,7 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
             Set-IniValue $ini 'routes' 'enabled' 'true'
         }
         $servers += [pscustomobject]@{ Name = 'pyrevit-routes'; Command = $paths.Python; Args = @((Join-Path $paths.Extension 'main.py')) }
-        $warnings += 'Routes method: with several Revit windows open, tell Claude which one to use. Routes has no Keep/Discard step, so keep Claude permission prompts on. Requests need a secret key that Revit creates.'
+        $warnings += 'Routes method: with several Revit windows open, tell your AI client which one to use. Routes has no Keep/Discard step, so keep client permission prompts on. Requests need a secret key that Revit creates.'
         if ($ModernRoutes -and $modern.Count) { $warnings += 'Routes on Revit 2021 and newer (pyRevit 7.1) has not been tested yet.' }
     }
 
@@ -496,6 +540,60 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
                     Invoke-Tool $d.Claude (@('mcp', 'add', '-s', 'user', $name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
                     $s = Read-State; $s.code = @($s.code) + $name; Save-State $s
                 } @{ Claude = $claude; Server = $srv }
+            }
+        }
+    }
+    if ($UseCodex -or $UseChatGPT) {
+        $codex = Get-Codex
+        if (-not $codex) {
+            $problems += 'Codex CLI was not found. Install Codex Desktop or the Codex CLI to connect Codex or ChatGPT Desktop.'
+        } else {
+            if ($UseCodex) {
+                foreach ($srv in $servers) {
+                    $steps += New-Step "Codex: register '$($srv.Name)'" {
+                        param($d)
+                        if ((Invoke-Tool $d.Codex @('mcp', 'get', $d.Server.Name) -AllowFailure).ExitCode -eq 0) {
+                            Write-Log "    '$($d.Server.Name)' is already registered. Left as it is."
+                            return
+                        }
+                        Invoke-Tool $d.Codex (@('mcp', 'add', $d.Server.Name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
+                        $s = Read-State; $s.codex = @($s.codex) + $d.Server.Name; Save-State $s
+                    } @{ Codex = $codex; Server = $srv }
+                }
+            }
+            if ($UseChatGPT) {
+                $s = Read-State
+                try {
+                    $marketplaces = Read-CodexJson $codex @('plugin', 'marketplace', 'list', '--json')
+                    $existing = @($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' })
+                    if ($existing.Count -and -not $s.chatgptMarketplace) {
+                        $problems += 'A pyrevit-mcp-local plugin marketplace already exists and was not added by this installer. Remove it manually before choosing ChatGPT Desktop.'
+                    }
+                } catch { $problems += "Cannot check Codex plugin marketplaces: $($_.Exception.Message)" }
+                if ((Test-Path -LiteralPath $paths.ChatGPTMarketplace) -and -not $s.chatgptMarketplace) {
+                    $problems += "A ChatGPT plugin folder already exists and was not added by this installer: $($paths.ChatGPTMarketplace)"
+                }
+                $steps += New-Step 'ChatGPT Desktop: create a local pyRevit MCP plugin' {
+                    param($d)
+                    Write-ChatGPTPlugin $d.Servers
+                } @{ Servers = $servers }
+                $steps += New-Step 'ChatGPT Desktop: register and install the local plugin' {
+                    param($d)
+                    $s = Read-State
+                    if (-not $s.chatgptMarketplace) {
+                        Invoke-Tool $d.Codex @('plugin', 'marketplace', 'add', $d.Root) | Out-Null
+                        $s.chatgptMarketplace = $true; Save-State $s
+                    }
+                    $plugins = Read-CodexJson $d.Codex @('plugin', 'list', '--json')
+                    $present = @($plugins.installed | Where-Object { $_.pluginId -eq (Get-ChatGPTPluginId) })
+                    if ($present.Count -and -not $s.chatgptPlugin) {
+                        Write-Log '    Plugin was already installed by another setup. Left as it is.'
+                    } elseif (-not $present.Count) {
+                        Invoke-Tool $d.Codex @('plugin', 'add', (Get-ChatGPTPluginId)) | Out-Null
+                        $s.chatgptPlugin = $true; Save-State $s
+                    }
+                } @{ Codex = $codex; Root = $paths.ChatGPTMarketplace }
+                $warnings += 'ChatGPT Desktop plugin runs only in local chats on this computer. It cannot connect ChatGPT on the web or mobile. Restart ChatGPT Desktop after installation.'
             }
         }
     }
@@ -596,9 +694,9 @@ function Restore-PyRevitSettings([byte[]]$Bytes) {
 # Deletes the installer's own folder once there is nothing left to undo.
 function Complete-Uninstall {
     $s = Read-State
-    $left = @($s.desktop).Count + @($s.code).Count + @($s.pyrevit).Count + @($s.addins).Count
+    $left = @($s.desktop).Count + @($s.code).Count + @($s.codex).Count + @($s.pyrevit).Count + @($s.addins).Count
     $data = (Get-Paths).Data
-    if (-not $left -and -not $s.python -and -not $s.extension -and $null -eq $s.routesBefore -and $null -eq $s.agentBefore) {
+    if (-not $left -and -not $s.chatgptMarketplace -and -not $s.chatgptPlugin -and -not $s.python -and -not $s.extension -and $null -eq $s.routesBefore -and $null -eq $s.agentBefore) {
         if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
         Write-Log '    Nothing from this installer is left.'
     } else {
@@ -651,6 +749,42 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
                     Invoke-Tool $d.Claude @('mcp', 'remove', '-s', 'user', $d.Name) -AllowFailure | Out-Null
                     $s = Read-State; $s.code = @($s.code | Where-Object { $_ -ne $d.Name }); Save-State $s
                 } @{ Claude = $claude; Name = $n }
+            }
+        }
+        $codex = Get-Codex
+        if ((@($s.codex).Count -or $s.chatgptMarketplace -or $s.chatgptPlugin) -and -not $codex) {
+            $problems += 'Codex CLI was not found. It is needed to remove Codex MCP entries and the ChatGPT Desktop plugin.'
+        } elseif ($codex) {
+            foreach ($n in @($s.codex)) {
+                $steps += New-Step "Codex: remove '$n'" {
+                    param($d)
+                    if ((Invoke-Tool $d.Codex @('mcp', 'get', $d.Name) -AllowFailure).ExitCode -eq 0) {
+                        Invoke-Tool $d.Codex @('mcp', 'remove', $d.Name) | Out-Null
+                    }
+                    $s = Read-State; $s.codex = @($s.codex | Where-Object { $_ -ne $d.Name }); Save-State $s
+                } @{ Codex = $codex; Name = $n }
+            }
+            if ($s.chatgptPlugin) {
+                $steps += New-Step 'ChatGPT Desktop: remove the local plugin' {
+                    param($d)
+                    $plugins = Read-CodexJson $d @('plugin', 'list', '--json')
+                    if (@($plugins.installed | Where-Object { $_.pluginId -eq (Get-ChatGPTPluginId) }).Count) {
+                        Invoke-Tool $d @('plugin', 'remove', (Get-ChatGPTPluginId)) | Out-Null
+                    }
+                    $s = Read-State; $s.chatgptPlugin = $false; Save-State $s
+                } $codex
+            }
+            if ($s.chatgptMarketplace) {
+                $steps += New-Step 'ChatGPT Desktop: remove its plugin marketplace' {
+                    param($d)
+                    $marketplaces = Read-CodexJson $d @('plugin', 'marketplace', 'list', '--json')
+                    if (@($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' }).Count) {
+                        Invoke-Tool $d @('plugin', 'marketplace', 'remove', 'pyrevit-mcp-local') | Out-Null
+                    }
+                    $s = Read-State; $s.chatgptMarketplace = $false; Save-State $s
+                    $root = (Get-Paths).ChatGPTMarketplace
+                    if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+                } $codex
             }
         }
         if ($null -ne $s.routesBefore) {

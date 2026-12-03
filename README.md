@@ -1,8 +1,8 @@
-# pyRevit MCP for Claude: All-in-One Installer
+# pyRevit MCP: All-in-One Installer
 
 *by Tay Zar*
 
-Connect **Claude** to **Autodesk Revit** with one offline Windows setup file. It installs pyRevit, sets up the MCP connection and writes the Claude configuration for you.
+Connect **Claude, Codex, or ChatGPT Desktop** to **Autodesk Revit** with one offline Windows setup file. It installs pyRevit and sets up the selected local MCP connections.
 
 > **Tip:** work on a copy of your model first.
 
@@ -14,7 +14,7 @@ Connect **Claude** to **Autodesk Revit** with one offline Windows setup file. It
 
 - Pick the **Revit versions** to set up (2019 and newer).
 - Two connection methods: **Agent MCP** (built into pyRevit 7.1) and **Routes** (MCP extension).
-- Writes the config for **Claude Desktop** and **Claude Code**, keeping your other entries.
+- Connects **Claude Desktop**, **Claude Code**, **Codex**, and **ChatGPT Desktop**. Select only the clients you use.
 - **Offline install** of pyRevit, Python and Python packages. No `uv` or `pip` needed.
 - **Preview** shows every change before anything happens.
 - **Uninstall** removes what the installer added. A separate, opt-in mode removes setups made another way.
@@ -23,9 +23,9 @@ Connect **Claude** to **Autodesk Revit** with one offline Windows setup file. It
 ## Quick start
 
 1. Download `PyRevitMCP-Setup.exe` from the **Releases** page.
-2. Save your work, close all Revit windows and **quit Claude** (tray icon → Quit).
+2. Save your work, close all Revit windows and **quit the selected AI clients**.
 3. Run the EXE, tick your Revit versions, click **Preview**, then **Install**.
-4. Open Revit with a project, then open Claude.
+4. Open Revit with a project, then open your AI client.
 5. Ask: *"List the levels in my Revit model. Read only."*
 
 Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
@@ -36,8 +36,8 @@ Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 |---|---|
 | Windows | Windows 10 or 11, 64-bit |
 | Revit | 2019 or newer, already installed |
-| Claude | Claude Desktop and/or Claude Code, with your own account |
-| Internet | Not for installing; **yes** for using Claude |
+| AI client | Claude Desktop, Claude Code, Codex, or ChatGPT Desktop. ChatGPT Desktop setup uses the Codex CLI |
+| Internet | Not for installing; usually yes for using an AI client |
 | Admin rights | The installer does not ask for them |
 
 ## Which method?
@@ -50,6 +50,10 @@ Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 | Approving changes | pyRevit asks Keep or Discard | Claude's permission prompts only |
 | Several Revit sessions | Choose the session in Claude | Choose the session in Claude (v1.1.0 and later) |
 | Name in Claude | `pyrevit` | `pyrevit-routes` |
+
+ChatGPT uses a **local desktop plugin**. It works in local ChatGPT Desktop chats on this PC; it does not connect ChatGPT web or mobile. The installer adds a local plugin marketplace through the Codex CLI. Codex can also receive direct MCP entries. The plugin may also appear in Codex because both apps share local plugins. See the [tutorial](docs/TUTORIAL.md) for checks.
+
+The Codex and ChatGPT Desktop options are available in v1.2.0 and later.
 
 ## Test status
 

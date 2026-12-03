@@ -35,7 +35,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
           <TextBlock Text="by Tay Zar" Foreground="White" FontWeight="SemiBold" FontSize="14"/>
         </Border>
         <StackPanel>
-          <TextBlock Text="pyRevit MCP for Claude" Foreground="White" FontSize="22" FontWeight="SemiBold"/>
+          <TextBlock Text="pyRevit MCP Installer" Foreground="White" FontSize="22" FontWeight="SemiBold"/>
           <TextBlock Text="Offline setup for Revit 2019 and newer" Foreground="#C3CCE0"/>
         </StackPanel>
       </DockPanel>
@@ -66,9 +66,11 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
         </Border>
         <Border Grid.Column="2" Style="{StaticResource Card}">
           <StackPanel>
-            <TextBlock Text="3. Connect to Claude" Style="{StaticResource Head}"/>
+            <TextBlock Text="3. Connect AI clients" Style="{StaticResource Head}"/>
             <CheckBox x:Name="Desktop" Content="Claude Desktop"/>
             <CheckBox x:Name="Code" Content="Claude Code"/>
+            <CheckBox x:Name="Codex" Content="Codex"/>
+            <CheckBox x:Name="ChatGPT" Content="ChatGPT Desktop (local plugin)"/>
           </StackPanel>
         </Border>
       </Grid>
@@ -78,7 +80,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
           <RadioButton x:Name="FromRecord" GroupName="Source" Content="Remove what this installer added" IsChecked="True" Margin="0,2"/>
           <RadioButton x:Name="FromExisting" GroupName="Source" Content="Remove existing setup found on this PC (installed another way)" Margin="0,2,0,8"/>
           <StackPanel x:Name="RecordPanel">
-            <CheckBox x:Name="RemoveMcp" Content="MCP setup: Claude entries, MCP settings, extension and portable Python" IsChecked="True"/>
+            <CheckBox x:Name="RemoveMcp" Content="MCP setup: client entries, MCP settings, extension and portable Python" IsChecked="True"/>
             <CheckBox x:Name="RemovePyRevit" Content="Also remove pyRevit installed by this installer (clean uninstall)"/>
             <TextBlock Text="Only items this installer added are removed. Your own extensions and projects stay." Foreground="#5A6372" TextWrapping="Wrap" Margin="0,6,0,0"/>
           </StackPanel>
@@ -115,7 +117,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
         <Ellipse Fill="#2F6FED" Margin="14"/>
         <TextBlock Text="MCP" Foreground="White" FontSize="28" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
       </Grid>
-      <TextBlock x:Name="SplashTitle" Text="pyRevit MCP for Claude" Foreground="White" FontSize="30" FontWeight="SemiBold"
+      <TextBlock x:Name="SplashTitle" Text="pyRevit MCP Installer" Foreground="White" FontSize="30" FontWeight="SemiBold"
                  HorizontalAlignment="Center" Margin="0,24,0,0" Opacity="0">
         <TextBlock.RenderTransform><TranslateTransform Y="24"/></TextBlock.RenderTransform>
       </TextBlock>
@@ -137,7 +139,7 @@ if (Test-Path -LiteralPath $iconFile) {
     $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create($iconStream)
 }
 $ui = @{}
-foreach ($n in 'Versions', 'Desktop', 'Code', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
+foreach ($n in 'Versions', 'Desktop', 'Code', 'Codex', 'ChatGPT', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
 
 $script:Pump = {
     $frame = New-Object Windows.Threading.DispatcherFrame
@@ -166,10 +168,14 @@ foreach ($v in $found) {
 
 $hasDesktop = @(Get-DesktopConfigPaths).Count -gt 0
 $hasCode = [bool](Get-ClaudeCode)
-foreach ($pair in @(@($ui.Desktop, $hasDesktop), @($ui.Code, $hasCode))) {
+$hasCodex = [bool](Get-Codex)
+foreach ($pair in @(@($ui.Desktop, $hasDesktop), @($ui.Code, $hasCode), @($ui.Codex, $hasCodex), @($ui.ChatGPT, $hasCodex))) {
     $pair[0].IsChecked = $pair[1]; $pair[0].IsEnabled = $pair[1]
     if (-not $pair[1]) { $pair[0].Content = "$($pair[0].Content)  (not found on this PC)" }
 }
+# A local plugin is an optional extra connection, so the user selects it explicitly.
+$ui.ChatGPT.IsChecked = $false
+if (-not $hasCodex) { $ui.ChatGPT.Content = 'ChatGPT Desktop (requires Codex CLI)' }
 
 function Set-Mode([bool]$Removing) {
     $script:Removing = $Removing
@@ -217,7 +223,7 @@ function Get-PlanFromUi {
         return Get-UninstallPlan ([bool]$ui.RemoveMcp.IsChecked) ([bool]$ui.RemovePyRevit.IsChecked)
     }
     $years = [int[]]@($boxes | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
-    Get-InstallPlan $years ([bool]$ui.Desktop.IsChecked) ([bool]$ui.Code.IsChecked) ([bool]$ui.Agent.IsChecked) ([bool]$ui.Routes.IsChecked)
+    Get-InstallPlan $years ([bool]$ui.Desktop.IsChecked) ([bool]$ui.Code.IsChecked) ([bool]$ui.Agent.IsChecked) ([bool]$ui.Routes.IsChecked) ([bool]$ui.Codex.IsChecked) ([bool]$ui.ChatGPT.IsChecked)
 }
 function Show-Plan($Plan) {
     $ui.Log.Clear()
@@ -271,8 +277,8 @@ $ui.Install.Add_Click({
         Invoke-InstallPlan $plan
         Write-Log ''
         if ($existing) { Write-Log 'Refreshing the list...'; Update-Found }
-        if ($script:Removing) { Write-Log 'DONE. Fully quit and reopen Claude.' }
-        else { Write-Log 'DONE. Next: start Revit, open a project, then fully quit and reopen Claude.' }
+        if ($script:Removing) { Write-Log 'DONE. Fully quit and reopen connected AI clients.' }
+        else { Write-Log 'DONE. Next: start Revit, open a project, then fully quit and reopen connected AI clients.' }
     }
 })
 
