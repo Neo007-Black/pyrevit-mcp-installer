@@ -26,6 +26,17 @@ function Get-ExistingSetup {
         }
     }
 
+    foreach ($config in @(Get-AntigravityConfigPaths)) {
+        if (-not (Test-Path -LiteralPath $config)) { continue }
+        try { $json = Read-DesktopConfig $config } catch { Write-Log "NOTE: $($_.Exception.Message)"; continue }
+        if (-not $json.PSObject.Properties['mcpServers']) { continue }
+        foreach ($p in @($json.mcpServers.PSObject.Properties)) {
+            if (Test-McpEntry $p.Name $p.Value) {
+                New-FoundItem 'Antigravity' "Antigravity entry '$($p.Name)'  ($config)" @{ Path = $config; Name = $p.Name }
+            }
+        }
+    }
+
     $claude = Get-ClaudeCode
     if ($claude) {
         foreach ($name in $script:McpNames) {
@@ -74,6 +85,10 @@ function Get-ExistingRemovalPlan($Items) {
 
     if (@($Items | Where-Object { $_.Kind -eq 'Desktop' }).Count -and (Test-ClaudeDesktopRunning)) { $problems += 'Claude Desktop is running. Quit it completely (tray icon, Quit), then try again.' }
     foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Desktop' })) {
+        try { $null = Read-DesktopConfig $i.Data.Path } catch { $problems += $_.Exception.Message; continue }
+        $steps += New-Step "Remove $($i.Label)" { param($d) Remove-DesktopServer $d.Path $d.Name } $i.Data
+    }
+    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Antigravity' })) {
         try { $null = Read-DesktopConfig $i.Data.Path } catch { $problems += $_.Exception.Message; continue }
         $steps += New-Step "Remove $($i.Label)" { param($d) Remove-DesktopServer $d.Path $d.Name } $i.Data
     }

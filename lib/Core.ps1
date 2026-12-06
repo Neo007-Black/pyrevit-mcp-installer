@@ -141,6 +141,23 @@ function Get-Codex {
     if ($cmd) { return $cmd.Source }
     return $null
 }
+function Get-AntigravityConfigPaths {
+    $gemini = Join-Path $env:USERPROFILE '.gemini'
+    $list = @()
+    # Desktop and CLI both read the global config. Older IDE installs may have their own.
+    $sharedDir = Join-Path $gemini 'config'
+    $hasSharedClient = (Test-Path -LiteralPath $sharedDir -PathType Container) -or
+                       (Test-Path -LiteralPath (Join-Path $gemini 'antigravity') -PathType Container) -or
+                       (Test-Path -LiteralPath (Join-Path $gemini 'antigravity-cli') -PathType Container) -or
+                       (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe') -PathType Leaf) -or
+                       [bool](Get-Command agy -CommandType Application -ErrorAction SilentlyContinue)
+    if ($hasSharedClient) { $list += Join-Path $sharedDir 'mcp_config.json' }
+    $ideDir = Join-Path $gemini 'antigravity-ide'
+    if (Test-Path -LiteralPath $ideDir) {
+        $list += Join-Path $ideDir 'mcp_config.json'
+    }
+    return @($list | Sort-Object -Unique)
+}
 
 function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
     $result = Invoke-Tool $Cli $Arguments
@@ -242,12 +259,12 @@ function Get-IniValue([string]$Path, [string]$Section, [string]$Key) {
 # ---------- install state (used by Uninstall) ----------
 function Read-State {
     $path = (Get-Paths).State
-    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); chatgptMarketplace = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
+    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); antigravity = @(); chatgptMarketplace = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
                          pyrevit = @(); addins = @(); appDataExisted = $null }
     if (Test-Path -LiteralPath $path) {
         $saved = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($k in @($state.Keys)) { if ($null -ne $saved.$k) { $state[$k] = $saved.$k } }
-        foreach ($k in 'desktop', 'code', 'codex', 'pyrevit', 'addins') { $state[$k] = @($state[$k]) }
+        foreach ($k in 'desktop', 'code', 'codex', 'antigravity', 'pyrevit', 'addins') { $state[$k] = @($state[$k]) }
     }
     return $state
 }
@@ -275,16 +292,17 @@ function Read-DesktopConfig([string]$Path) {
     if (Test-Path -LiteralPath $Path) { $raw = [IO.File]::ReadAllText($Path) }
     if (-not $raw.Trim()) { return [pscustomobject]@{} }
     try { return ($raw | ConvertFrom-Json) }
-    catch { throw "Claude config is not valid JSON, so it was left untouched: $Path" }
+    catch { throw "MCP config is not valid JSON, so it was left untouched: $Path" }
 }
 
 # Returns $true when the entry did not exist before.
-function Set-DesktopServer([string]$Path, [string]$Name, [string]$Command, [string[]]$Arguments) {
+function Set-DesktopServer([string]$Path, [string]$Name, [string]$Command, [string[]]$Arguments, [switch]$KeepExisting) {
     $config = Read-DesktopConfig $Path
     if (-not $config.PSObject.Properties['mcpServers']) {
         $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
     }
     $isNew = -not $config.mcpServers.PSObject.Properties[$Name]
+    if ($KeepExisting -and -not $isNew) { return $false }
     $entry = [pscustomobject]@{ command = $Command; args = @($Arguments) }
     $config.mcpServers | Add-Member -NotePropertyName $Name -NotePropertyValue $entry -Force
     Write-TextAtomic $Path ($config | ConvertTo-Json -Depth 32)
@@ -360,7 +378,7 @@ function Remove-FromUserPath([string]$Pattern) {
 function New-Step([string]$Text, [scriptblock]$Action, $Data) { [pscustomobject]@{ Text = $Text; Action = $Action; Data = $Data } }
 
 # Revit 2019-2020 always use the Routes method. Revit 2021+ can use Agent MCP, Routes, or both.
-function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseCodex = $false, [bool]$UseChatGPT = $false) {
+function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseCodex = $false, [bool]$UseChatGPT = $false, [bool]$UseAntigravity = $false) {
     $paths = Get-Paths
     $installed = @(Get-RevitVersions)
     $modern = @($installed | Where-Object { $_.Kind -eq 'Modern' -and $Years -contains $_.Year } | ForEach-Object { $_.Year })
@@ -597,6 +615,27 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
             }
         }
     }
+    if ($UseAntigravity) {
+        $configs = @(Get-AntigravityConfigPaths)
+        if (-not $configs.Count) { $warnings += 'Antigravity was not found. Install it, then run this installer again.' }
+        foreach ($c in $configs) {
+            try { $null = Read-DesktopConfig $c } catch { $problems += $_.Exception.Message; continue }
+            foreach ($srv in $servers) {
+                $steps += New-Step "Antigravity: add '$($srv.Name)' to $c" {
+                    param($d)
+                    if (Set-DesktopServer $d.Path $d.Server.Name $d.Server.Command $d.Server.Args -KeepExisting) {
+                        $s = Read-State
+                        if (-not @($s.antigravity | Where-Object { $_.path -eq $d.Path -and $_.name -eq $d.Server.Name }).Count) {
+                            $s.antigravity = @($s.antigravity) + [pscustomobject]@{ path = $d.Path; name = $d.Server.Name }
+                            Save-State $s
+                        }
+                    } else {
+                        Write-Log "    '$($d.Server.Name)' is already configured for Antigravity in $($d.Path). Left as it is."
+                    }
+                } @{ Path = $c; Server = $srv }
+            }
+        }
+    }
 
     [pscustomobject]@{ Problems = $problems; Warnings = $warnings; Steps = $steps; Confirm = $confirm }
 }
@@ -694,7 +733,7 @@ function Restore-PyRevitSettings([byte[]]$Bytes) {
 # Deletes the installer's own folder once there is nothing left to undo.
 function Complete-Uninstall {
     $s = Read-State
-    $left = @($s.desktop).Count + @($s.code).Count + @($s.codex).Count + @($s.pyrevit).Count + @($s.addins).Count
+    $left = @($s.desktop).Count + @($s.code).Count + @($s.codex).Count + @($s.antigravity).Count + @($s.pyrevit).Count + @($s.addins).Count
     $data = (Get-Paths).Data
     if (-not $left -and -not $s.chatgptMarketplace -and -not $s.chatgptPlugin -and -not $s.python -and -not $s.extension -and $null -eq $s.routesBefore -and $null -eq $s.agentBefore) {
         if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
@@ -786,6 +825,14 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
                     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
                 } $codex
             }
+        }
+        foreach ($a in @($s.antigravity)) {
+            try { $null = Read-DesktopConfig $a.path } catch { $problems += $_.Exception.Message; continue }
+            $steps += New-Step "Antigravity: remove '$($a.name)'" {
+                param($d)
+                Remove-DesktopServer $d.path $d.name
+                $s = Read-State; $s.antigravity = @($s.antigravity | Where-Object { -not ($_.path -eq $d.path -and $_.name -eq $d.name) }); Save-State $s
+            } $a
         }
         if ($null -ne $s.routesBefore) {
             $steps += New-Step 'Put the Routes setting back' {

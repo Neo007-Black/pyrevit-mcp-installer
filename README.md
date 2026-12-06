@@ -2,7 +2,7 @@
 
 *by Tay Zar*
 
-Connect **Claude, Codex, or ChatGPT Desktop** to **Autodesk Revit** with one offline Windows setup file. It installs pyRevit and sets up the selected local MCP connections.
+Connect **Claude, Codex, ChatGPT Desktop, or Antigravity** to **Autodesk Revit** with one offline Windows setup file. It installs pyRevit and sets up the selected local MCP connections.
 
 > **Tip:** work on a copy of your model first.
 
@@ -14,7 +14,7 @@ Connect **Claude, Codex, or ChatGPT Desktop** to **Autodesk Revit** with one off
 
 - Pick the **Revit versions** to set up (2019 and newer).
 - Two connection methods: **Agent MCP** (built into pyRevit 7.1) and **Routes** (MCP extension).
-- Connects **Claude Desktop**, **Claude Code**, **Codex**, and **ChatGPT Desktop**. Select only the clients you use.
+- Connects **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop**, and **Antigravity Desktop, CLI, and IDE**. Select only the clients you use.
 - **Offline install** of pyRevit, Python and Python packages. No `uv` or `pip` needed.
 - **Preview** shows every change before anything happens.
 - **Uninstall** removes what the installer added. A separate, opt-in mode removes setups made another way.
@@ -36,7 +36,7 @@ Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 |---|---|
 | Windows | Windows 10 or 11, 64-bit |
 | Revit | 2019 or newer, already installed |
-| AI client | Claude Desktop, Claude Code, Codex, or ChatGPT Desktop. ChatGPT Desktop setup uses the Codex CLI |
+| AI client | Claude Desktop, Claude Code, Codex, ChatGPT Desktop, or Antigravity. ChatGPT Desktop setup uses the Codex CLI |
 | Internet | Not for installing; usually yes for using an AI client |
 | Admin rights | The installer does not ask for them |
 
@@ -53,7 +53,7 @@ Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 
 ChatGPT uses a **local desktop plugin**. It works in local ChatGPT Desktop chats on this PC; it does not connect ChatGPT web or mobile. The installer adds a local plugin marketplace through the Codex CLI. Codex can also receive direct MCP entries. The plugin may also appear in Codex because both apps share local plugins. See the [tutorial](docs/TUTORIAL.md) for checks.
 
-The Codex and ChatGPT Desktop options are available in v1.2.0 and later.
+The Codex and ChatGPT Desktop options are available in v1.2.0 and later. Antigravity Desktop, CLI, and IDE support is available in v1.2.1 and later.
 
 ## Test status
 

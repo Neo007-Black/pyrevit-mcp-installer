@@ -79,7 +79,7 @@ An opening animation plays. Click it to skip.
 
 Revit 2019–2020 always use Routes.
 
-**3. Connect AI clients.** Tick any combination of **Claude Desktop**, **Claude Code**, **Codex**, and **ChatGPT Desktop (local plugin)**. Codex gets direct MCP entries in its user configuration. ChatGPT Desktop gets a local plugin installed through the Codex CLI. The plugin also appears in Codex because the two clients share local plugins.
+**3. Connect AI clients.** Tick any combination of **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop (local plugin)**, and **Antigravity Desktop, CLI & IDE**. Codex gets direct MCP entries in its user configuration. ChatGPT Desktop gets a local plugin installed through the Codex CLI. The plugin also appears in Codex because the two clients share local plugins. Antigravity Desktop and CLI share the MCP entries in `~/.gemini/config/mcp_config.json`. The installer also configures `~/.gemini/antigravity-ide/mcp_config.json` if that IDE configuration folder is present.
 
 ChatGPT web and mobile cannot reach this offline local server. Use a local chat in ChatGPT Desktop. Your ChatGPT plan and workspace must allow local plugins; the installer cannot override those settings.
 
@@ -111,6 +111,8 @@ Your entry should show **Connected**.
 **Codex:** run `codex mcp list`. The chosen method appears as `pyrevit` or `pyrevit-routes`.
 
 **ChatGPT Desktop:** after restarting, open Plugins and find **pyRevit MCP** under the local **pyRevit MCP by Tay Zar** marketplace. In a local chat, ask it to list Revit sessions or levels. If your ChatGPT workspace does not allow local plugins, use Codex or Claude instead.
+
+**Antigravity:** in the desktop app, open **Customizations → Installed → MCP Servers** and look for `pyrevit` or `pyrevit-routes`. In the CLI, run `agy mcp list` to check the registration or open `/mcp` inside a session to check its connection status.
 
 ## Step 8: First prompts
 

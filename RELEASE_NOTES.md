@@ -1,3 +1,9 @@
+# v1.2.1
+
+- Added installer support for **Antigravity Desktop, CLI, and IDE**. Desktop and CLI share `~/.gemini/config/mcp_config.json`. The installer also supports the existing IDE-specific location when detected.
+- Antigravity is auto-selected when detected on the PC.
+- Both clean uninstall and "Remove existing setup" now support Antigravity MCP entries.
+
 # v1.2.0
 
 - Added installer choices for Codex MCP entries and a local ChatGPT Desktop plugin.

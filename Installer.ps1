@@ -71,6 +71,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
             <CheckBox x:Name="Code" Content="Claude Code"/>
             <CheckBox x:Name="Codex" Content="Codex"/>
             <CheckBox x:Name="ChatGPT" Content="ChatGPT Desktop (local plugin)"/>
+            <CheckBox x:Name="Antigravity" Content="Antigravity Desktop, CLI &amp; IDE"/>
           </StackPanel>
         </Border>
       </Grid>
@@ -139,7 +140,7 @@ if (Test-Path -LiteralPath $iconFile) {
     $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create($iconStream)
 }
 $ui = @{}
-foreach ($n in 'Versions', 'Desktop', 'Code', 'Codex', 'ChatGPT', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
+foreach ($n in 'Versions', 'Desktop', 'Code', 'Codex', 'ChatGPT', 'Antigravity', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
 
 $script:Pump = {
     $frame = New-Object Windows.Threading.DispatcherFrame
@@ -169,7 +170,8 @@ foreach ($v in $found) {
 $hasDesktop = @(Get-DesktopConfigPaths).Count -gt 0
 $hasCode = [bool](Get-ClaudeCode)
 $hasCodex = [bool](Get-Codex)
-foreach ($pair in @(@($ui.Desktop, $hasDesktop), @($ui.Code, $hasCode), @($ui.Codex, $hasCodex), @($ui.ChatGPT, $hasCodex))) {
+$hasAntigravity = @(Get-AntigravityConfigPaths).Count -gt 0
+foreach ($pair in @(@($ui.Desktop, $hasDesktop), @($ui.Code, $hasCode), @($ui.Codex, $hasCodex), @($ui.ChatGPT, $hasCodex), @($ui.Antigravity, $hasAntigravity))) {
     $pair[0].IsChecked = $pair[1]; $pair[0].IsEnabled = $pair[1]
     if (-not $pair[1]) { $pair[0].Content = "$($pair[0].Content)  (not found on this PC)" }
 }
@@ -223,7 +225,7 @@ function Get-PlanFromUi {
         return Get-UninstallPlan ([bool]$ui.RemoveMcp.IsChecked) ([bool]$ui.RemovePyRevit.IsChecked)
     }
     $years = [int[]]@($boxes | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
-    Get-InstallPlan $years ([bool]$ui.Desktop.IsChecked) ([bool]$ui.Code.IsChecked) ([bool]$ui.Agent.IsChecked) ([bool]$ui.Routes.IsChecked) ([bool]$ui.Codex.IsChecked) ([bool]$ui.ChatGPT.IsChecked)
+    Get-InstallPlan $years ([bool]$ui.Desktop.IsChecked) ([bool]$ui.Code.IsChecked) ([bool]$ui.Agent.IsChecked) ([bool]$ui.Routes.IsChecked) ([bool]$ui.Codex.IsChecked) ([bool]$ui.ChatGPT.IsChecked) ([bool]$ui.Antigravity.IsChecked)
 }
 function Show-Plan($Plan) {
     $ui.Log.Clear()
