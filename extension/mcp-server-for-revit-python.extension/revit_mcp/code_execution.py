@@ -25,8 +25,7 @@ def register_code_execution_routes(api):
         Expected payload:
         {
             "code": "python code as string",
-            "description": "optional description of what the code does",
-            "use_transaction": true   # set false for UI ops like switching the active view
+            "description": "optional description of what the code does"
         }
         """
         try:
@@ -63,10 +62,7 @@ def register_code_execution_routes(api):
 
             try:
                 exec(code_to_execute, namespace)
-
-                sys.stdout = old_stdout
                 output = captured_output.getvalue()
-                captured_output.close()
 
                 return routes.make_response(
                     data={
@@ -82,9 +78,7 @@ def register_code_execution_routes(api):
                 )
 
             except Exception as exec_error:
-                sys.stdout = old_stdout
                 partial_output = captured_output.getvalue()
-                captured_output.close()
 
                 error_traceback = traceback.format_exc()
                 error_type = type(exec_error).__name__
@@ -132,6 +126,10 @@ def register_code_execution_routes(api):
                     response_data["hints"] = hints
 
                 return routes.make_response(data=response_data, status=500)
+
+            finally:
+                sys.stdout = old_stdout
+                captured_output.close()
 
         except Exception as e:
             logger.error("Execute code request failed: {}".format(str(e)))

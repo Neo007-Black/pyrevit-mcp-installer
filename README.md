@@ -47,9 +47,9 @@ Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 | Revit | 2021 and newer | 2019 and newer (the only choice for 2019–2020) |
 | pyRevit | 7.1 | 6.5.5 for 2019–2020, 7.1 for newer |
 | Connection | Local named pipe | `localhost:48884` with a secret key |
-| Approving changes | pyRevit asks Keep or Discard | Claude's permission prompts only |
-| Several Revit sessions | Choose the session in Claude | Choose the session in Claude (v1.1.0 and later) |
-| Name in Claude | `pyrevit` | `pyrevit-routes` |
+| Approving changes | pyRevit asks Keep or Discard | AI client's permission prompts only |
+| Several Revit sessions | Choose the session in your AI client | Choose the session in your AI client (v1.1.0 and later) |
+| Server name | `pyrevit` | `pyrevit-routes` |
 
 ChatGPT uses a **local desktop plugin**. It works in local ChatGPT Desktop chats on this PC; it does not connect ChatGPT web or mobile. The installer adds a local plugin marketplace through the Codex CLI. Codex can also receive direct MCP entries. The plugin may also appear in Codex because both apps share local plugins. See the [tutorial](docs/TUTORIAL.md) for checks.
 

@@ -27,15 +27,45 @@ def _new_key():
     return "".join("{:02x}".format(byte) for byte in bytearray(os.urandom(32)))
 
 
+def _constant_time_equals(a, b):
+    if len(a) != len(b):
+        return False
+    diff = 0
+    for x, y in zip(a, b):
+        diff |= ord(x) ^ ord(y)
+    return diff == 0
+
+
 def ensure_key():
     """Create the key file once. An existing valid key is kept."""
     if len(_read_key()) >= MIN_LENGTH:
         return
     folder = os.path.dirname(KEY_FILE)
     if not os.path.isdir(folder):
-        os.makedirs(folder)
-    with io.open(KEY_FILE, "w", encoding="ascii") as handle:
-        handle.write(u"" + _new_key())
+        try:
+            os.makedirs(folder)
+        except OSError:
+            if not os.path.isdir(folder):
+                raise
+    tmp = "{}.{}.tmp".format(KEY_FILE, os.getpid())
+    try:
+        with io.open(tmp, "w", encoding="ascii") as handle:
+            handle.write(u"" + _new_key())
+        try:
+            os.rename(tmp, KEY_FILE)
+        except OSError:
+            if len(_read_key()) < MIN_LENGTH:
+                try:
+                    os.remove(KEY_FILE)
+                except OSError:
+                    pass
+                os.rename(tmp, KEY_FILE)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def is_allowed(request):
@@ -44,8 +74,10 @@ def is_allowed(request):
     if len(expected) < MIN_LENGTH:
         return False
     given = (getattr(request, "query_params", None) or {}).get("key")
+    if not given:
+        return False
     try:
-        return str(given) == str(expected)
+        return _constant_time_equals(str(given), str(expected))
     except UnicodeError:
         return False
 

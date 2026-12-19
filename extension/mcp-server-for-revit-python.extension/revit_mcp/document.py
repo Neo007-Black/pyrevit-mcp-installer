@@ -28,6 +28,7 @@ def register_document_routes(api):
             "audit": false
         }
         """
+        data = None
         try:
             data = (
                 json.loads(request.data)
@@ -138,6 +139,7 @@ def register_document_routes(api):
             "save": false
         }
         """
+        data = None
         try:
             data = (
                 json.loads(request.data)
@@ -207,6 +209,7 @@ def register_document_routes(api):
         If file_path is null/omitted, saves in place.
         If file_path is provided, performs Save As to that location.
         """
+        data = None
         try:
             data = (
                 json.loads(request.data)
@@ -280,6 +283,7 @@ def register_document_routes(api):
             "relinquish_all": true
         }
         """
+        data = None
         try:
             data = (
                 json.loads(request.data)

@@ -46,6 +46,28 @@ function Get-ExistingSetup {
         }
     }
 
+    $codex = Get-Codex
+    if ($codex) {
+        foreach ($name in $script:McpNames) {
+            if ((Invoke-Tool $codex @('mcp', 'get', $name) -AllowFailure).ExitCode -eq 0) {
+                New-FoundItem 'Codex' "Codex entry '$name'" @{ Codex = $codex; Name = $name }
+            }
+        }
+        try {
+            $plugins = Read-CodexJson $codex @('plugin', 'list', '--json')
+            $pluginId = Get-ChatGPTPluginId
+            if (@($plugins.installed | Where-Object { $_.pluginId -eq $pluginId }).Count) {
+                New-FoundItem 'ChatGPTPlugin' "ChatGPT Desktop local plugin '$pluginId'" @{ Codex = $codex; PluginId = $pluginId }
+            }
+        } catch { Write-Log "NOTE: Cannot check ChatGPT Desktop plugins: $($_.Exception.Message)" }
+        try {
+            $marketplaces = Read-CodexJson $codex @('plugin', 'marketplace', 'list', '--json')
+            if (@($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' }).Count) {
+                New-FoundItem 'ChatGPTMarketplace' "ChatGPT Desktop plugin marketplace 'pyrevit-mcp-local'" @{ Codex = $codex; Name = 'pyrevit-mcp-local'; Root = $paths.ChatGPTMarketplace }
+            }
+        } catch { Write-Log "NOTE: Cannot check Codex plugin marketplaces: $($_.Exception.Message)" }
+    }
+
     if ((Get-IniValue $paths.Config 'routes' 'enabled') -eq 'true') {
         New-FoundItem 'Setting' 'Turn off pyRevit Routes (local web server)' @{ Section = 'routes' }
     }
@@ -95,11 +117,24 @@ function Get-ExistingRemovalPlan($Items) {
     foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Code' })) {
         $steps += New-Step "Remove $($i.Label)" { param($d) Invoke-Tool $d.Claude @('mcp', 'remove', '-s', 'user', $d.Name) | Out-Null } $i.Data
     }
+    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Codex' })) {
+        $steps += New-Step "Remove $($i.Label)" { param($d) Invoke-Tool $d.Codex @('mcp', 'remove', $d.Name) | Out-Null } $i.Data
+    }
+    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'ChatGPTPlugin' })) {
+        $steps += New-Step "Remove $($i.Label)" { param($d) Invoke-Tool $d.Codex @('plugin', 'remove', $d.PluginId) | Out-Null } $i.Data
+    }
+    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'ChatGPTMarketplace' })) {
+        $steps += New-Step "Remove $($i.Label)" {
+            param($d)
+            Invoke-Tool $d.Codex @('plugin', 'marketplace', 'remove', $d.Name) | Out-Null
+            if ($d.Root -and (Test-Path -LiteralPath $d.Root)) { Send-ToRecycleBin $d.Root }
+        } $i.Data
+    }
     foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Setting' })) {
         $steps += New-Step $i.Label { param($d) Set-IniValue (Get-Paths).Config $d.Section 'enabled' 'false' } $i.Data
     }
     foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Extension' })) {
-        $warnings += 'Quit Claude first, so the MCP extension is not in use.'
+        $warnings += 'Quit connected AI clients first, so the MCP extension is not in use.'
         $steps += New-Step 'Move the MCP extension to the Recycle Bin' {
             param($d)
             Send-ToRecycleBin $d.Path

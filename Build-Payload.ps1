@@ -56,4 +56,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Portable Python cannot import the MCP packages
 $mb = (Get-ChildItem $payload -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 # Record what was really installed.
 & uv pip freeze --quiet --python "$pyDest\python.exe" | Set-Content -LiteralPath "$payload\requirements.lock.txt" -Encoding ascii
+# Remove generated launcher shims that embed build-machine paths.
+Get-ChildItem -LiteralPath "$pyDest\Scripts" -Filter '*.exe' -File -ErrorAction SilentlyContinue | Remove-Item -Force
 Write-Host ('Payload ready: {0:N0} MB in {1}' -f $mb, $payload)

@@ -3,11 +3,11 @@
 - [Before you start](#before-you-start)
 - [If you already have pyRevit](#if-you-already-have-pyrevit)
 - [Step 1: Download and check the file](#step-1-download-and-check-the-file)
-- [Step 2: Close Revit and Claude](#step-2-close-revit-and-claude)
+- [Step 2: Close Revit and AI clients](#step-2-close-revit-and-ai-clients)
 - [Step 3: Start the installer](#step-3-start-the-installer)
 - [Step 4: Choose your setup](#step-4-choose-your-setup)
 - [Step 5: Preview and install](#step-5-preview-and-install)
-- [Step 6: Start Revit, then Claude](#step-6-start-revit-then-claude)
+- [Step 6: Start Revit, then your AI client](#step-6-start-revit-then-your-ai-client)
 - [Step 7: Check the connection](#step-7-check-the-connection)
 - [Step 8: First prompts](#step-8-first-prompts)
 - [Uninstall](#uninstall)
@@ -47,10 +47,10 @@ Get-FileHash .\PyRevitMCP-Setup.exe -Algorithm SHA256
 
 The result must match the SHA-256 value on the release page. If it differs, delete the file.
 
-## Step 2: Close Revit and Claude
+## Step 2: Close Revit and AI clients
 
 1. Save your work and close **all** Revit windows.
-2. Quit Claude: right-click its icon near the clock (it may be behind the **^** arrow) and choose **Quit**. Closing the window is not enough.
+2. Quit the AI clients you plan to connect. For Claude Desktop, right-click its icon near the clock (it may be behind the **^** arrow) and choose **Quit** — closing the window is not enough.
 
 The installer refuses to continue while they are running.
 
@@ -90,7 +90,7 @@ ChatGPT web and mobile cannot reach this offline local server. Use a local chat 
 3. Click **Install**, then **Yes**.
 4. Wait for **DONE**.
 
-## Step 6: Start Revit, then Claude
+## Step 6: Start Revit, then your AI client
 
 1. Start Revit and wait until pyRevit has loaded.
 2. Open a project.
@@ -123,7 +123,7 @@ Start with read-only requests:
 - "How many walls are in this model? Don't change anything."
 - "Show me the current view."
 
-When you ask for changes, read Claude's permission prompt before allowing it. With Agent MCP, also check the highlighted elements before choosing **Keep**.
+When you ask for changes, read your AI client's permission prompt before allowing it. With Agent MCP, also check the highlighted elements before choosing **Keep**.
 
 ## Several Revit sessions
 
@@ -133,11 +133,11 @@ When you ask for changes, read Claude's permission prompt before allowing it. Wi
 - "Use Revit 2024." (If two windows have the same year, give the process id.)
 - "Switch to Revit 2019."
 
-If several are open and none is selected, nothing is sent to Revit. If the selected Revit closes, Claude does not switch to another one by itself. The selection is forgotten when Claude restarts.
+If several are open and none is selected, nothing is sent to Revit. If the selected Revit closes, the MCP server does not switch to another one by itself. The selection is forgotten when your AI client restarts.
 
-Launching a new Revit from Claude while others are open may report that it is not ready. List the sessions and select it.
+Launching a new Revit from an AI client while others are open may report that it is not ready. List the sessions and select it.
 
-**Updating from v1.0.0:** run the new installer with the same choices. It updates an extension that the installer added earlier. An extension you added yourself is kept; rename or remove its folder first to get the new one. Then restart Claude.
+**Updating from v1.0.0:** run the new installer with the same choices. It updates an extension that the installer added earlier. An extension you added yourself is kept; rename or remove its folder first to get the new one. Then restart connected AI clients.
 
 **Agent MCP** (`pyrevit`) has its own session selection built into pyRevit.
 
@@ -166,11 +166,11 @@ Nothing is ticked. Tick only what you want gone, click **Preview**, then **Unins
 | "Revit is running" | Close all Revit windows |
 | "An older MCP extension without the security key is installed" | Rename or remove the folder shown, then install again |
 | No server listed in Claude Desktop | Install again with Claude Desktop ticked. In Preview, note the config path, and compare it with the file opened by **Edit config** |
-| `401 Unauthorized` | Claude is still running an old server. Quit Claude completely and reopen |
+| `401 Unauthorized` | An AI client is still running an old server. Quit connected AI clients completely and reopen |
 | "No active Revit document" | Open a project in Revit |
-| Routes does not answer | Ask Claude to list the Revit sessions. Check that Routes is enabled, then restart Revit |
+| Routes says `busy, did not answer` | Save your work, close any open Revit dialogs, and fully restart Revit. Open a project and use `list_revit_sessions` through the `pyrevit-routes` MCP entry. If you selected Agent MCP only, use `pyrevit` instead |
 | Browser shows `Unauthorized` at `localhost:48884` | Expected. Routes only accepts requests with the secret key |
 | No pyRevit tab in a Revit version | Run the installer again and tick that version |
-| pyRevit files are "in use" | Quit Claude, then try again |
+| pyRevit files are "in use" | Quit connected AI clients, then try again |
 
 When you report a problem, include the text from the installer window, your Revit version and the method you chose. Remove personal folder names, and **never share** the file `mcp_routes.key`.

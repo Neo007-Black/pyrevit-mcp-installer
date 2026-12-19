@@ -27,9 +27,33 @@ _selected: Optional[Dict] = None
 
 
 # ---------- Windows: who is listening ----------
+_IPHLPAPI = None
+_KERNEL32 = None
+
+
+def _iphlpapi():
+    global _IPHLPAPI
+    if _IPHLPAPI is None:
+        _IPHLPAPI = ctypes.WinDLL("iphlpapi")
+    return _IPHLPAPI
+
+
+def _kernel32():
+    global _KERNEL32
+    if _KERNEL32 is None:
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        _KERNEL32 = kernel
+    return _KERNEL32
+
+
 def _listening_ports() -> List[Tuple[int, int]]:
     """(port, process id) for every IPv4 TCP listener on this computer."""
-    get_table = ctypes.WinDLL("iphlpapi").GetExtendedTcpTable
+    get_table = _iphlpapi().GetExtendedTcpTable
     size = wintypes.DWORD(0)
     af_inet, owner_pid_listeners = 2, 3
     for _ in range(5):  # the table can grow between the two calls
@@ -54,12 +78,7 @@ def _listening_ports() -> List[Tuple[int, int]]:
 
 def _process_path(pid: int) -> str:
     """Full path of a process, or "" when it cannot be read."""
-    kernel = ctypes.WinDLL("kernel32")
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel.QueryFullProcessImageNameW.argtypes = [
-        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel = _kernel32()
     handle = kernel.OpenProcess(0x1000, False, pid)  # query limited information
     if not handle:
         return ""
@@ -85,7 +104,7 @@ def find_sessions() -> List[Dict]:
         session = found.setdefault(pid, {"pid": pid, "year": year.group(1) if year else "unknown", "ports": []})
         session["ports"].append(port)
     for session in found.values():
-        session["ports"].sort()
+        session["ports"] = sorted(set(session["ports"]))
     return sorted(found.values(), key=lambda s: (s["year"], s["pid"]))
 
 

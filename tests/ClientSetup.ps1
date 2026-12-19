@@ -83,6 +83,91 @@ try {
     $script:McpExists = $true
     & $selected[0].Action $selected[0].Data
     if (@((Read-State).codex).Count) { throw 'An existing Codex entry was incorrectly claimed by the installer.' }
+
+    # Claude Desktop: preserve manually configured entry and deduplicate recorded state.
+    $desktopDir = Join-Path $env:APPDATA 'Claude'
+    $desktopConfig = Join-Path $desktopDir 'claude_desktop_config.json'
+    New-Item -ItemType Directory -Force $desktopDir | Out-Null
+    Write-TextAtomic $desktopConfig '{"mcpServers":{"pyrevit":{"command":"manual-pyrevit.exe","args":["mcp"]}}}'
+    function Get-DesktopConfigPaths { @($desktopConfig) }
+    function Test-ClaudeDesktopRunning { $false }
+    $desktopPlan = Get-InstallPlan ([int[]]@(2025)) $true $false $true $true $false $false $false
+    $desktopSteps = @($desktopPlan.Steps | Where-Object { $_.Text -like 'Claude Desktop:*' })
+    if ($desktopSteps.Count -ne 2) { throw "Expected 2 Claude Desktop steps, got $($desktopSteps.Count)." }
+    foreach ($step in $desktopSteps) { & $step.Action $step.Data }
+    $dJson = Read-DesktopConfig $desktopConfig
+    if ($dJson.mcpServers.pyrevit.command -ne 'manual-pyrevit.exe') {
+        throw 'The installer must leave a manually configured Claude Desktop pyrevit entry in place.'
+    }
+    if (-not $dJson.mcpServers.PSObject.Properties['pyrevit-routes']) {
+        throw 'Expected Claude Desktop pyrevit-routes entry to be added.'
+    }
+    $state = Read-State
+    if (@($state.desktop).Count -ne 1 -or $state.desktop[0].name -ne 'pyrevit-routes') {
+        throw 'Claude Desktop state should record only the newly added pyrevit-routes entry.'
+    }
+    # Re-running the same add step must not duplicate state entries.
+    $routesAddStep = @($desktopSteps | Where-Object { $_.Data.Server.Name -eq 'pyrevit-routes' })[0]
+    & $routesAddStep.Action $routesAddStep.Data
+    if (@((Read-State).desktop).Count -ne 1) { throw 'Duplicate Claude Desktop state entry was recorded.' }
+    Remove-DesktopServer $desktopConfig 'pyrevit-routes'
+    $state = Read-State; $state.desktop = @(); Save-State $state
+
+    # ChatGPT Desktop: incremental merge keeps prior server entries in mcp.json.
+    $srvAgent = @([pscustomobject]@{ Name = 'pyrevit'; Command = 'agent.exe'; Args = @('mcp') })
+    $srvRoutes = @([pscustomobject]@{ Name = 'pyrevit-routes'; Command = 'python.exe'; Args = @('main.py') })
+    Write-ChatGPTPlugin $srvAgent
+    Write-ChatGPTPlugin $srvRoutes
+    $mergedPath = Join-Path (Get-Paths).ChatGPTMarketplace 'plugins\pyrevit-mcp-local\mcp.json'
+    $merged = Get-Content -LiteralPath $mergedPath -Raw | ConvertFrom-Json
+    if (-not $merged.mcpServers.PSObject.Properties['pyrevit'] -or -not $merged.mcpServers.PSObject.Properties['pyrevit-routes']) {
+        throw 'Write-ChatGPTPlugin did not preserve existing mcpServers entries on incremental install.'
+    }
+    Remove-Item -LiteralPath (Get-Paths).ChatGPTMarketplace -Recurse -Force
+
+    # ChatGPT Desktop: partial failure (folder created, marketplace not registered) must not block retry and cleans up.
+    $partialPlan = Get-InstallPlan ([int[]]@(2025)) $false $false $true $false $false $true $false
+    $createStep = @($partialPlan.Steps | Where-Object { $_.Text -eq 'ChatGPT Desktop: create a local pyRevit MCP plugin' })[0]
+    & $createStep.Action $createStep.Data
+    if (-not (Read-State).chatgptFolder -or -not (Test-Path -LiteralPath (Get-Paths).ChatGPTMarketplace)) {
+        throw 'Partial ChatGPT Desktop plugin folder creation was not recorded.'
+    }
+    $retryPlan = Get-InstallPlan ([int[]]@(2025)) $false $false $true $false $false $true $false
+    if (@($retryPlan.Problems | Where-Object { $_ -like '*ChatGPT plugin folder already exists*' }).Count) {
+        throw 'A partial ChatGPT Desktop folder recorded by this installer must not block retry.'
+    }
+    $savedCodexFn = ${function:Get-Codex}
+    function Get-Codex { $null }
+    $cleanupPlan = Get-UninstallPlan $true $false
+    ${function:Get-Codex} = $savedCodexFn
+    $folderStep = @($cleanupPlan.Steps | Where-Object { $_.Text -eq 'ChatGPT Desktop: remove the local plugin folder' })
+    if ($folderStep.Count -ne 1) { throw 'Expected partial ChatGPT plugin folder cleanup step even without Codex CLI.' }
+    & $folderStep[0].Action $folderStep[0].Data
+    if ((Read-State).chatgptFolder -or (Test-Path -LiteralPath (Get-Paths).ChatGPTMarketplace)) {
+        throw 'Partial ChatGPT plugin folder was not cleaned up.'
+    }
+
+    # Existing setup discovery & removal plan for Codex and ChatGPT Desktop plugin/marketplace.
+    function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
+        if ($Arguments -contains 'marketplace') { return [pscustomobject]@{ marketplaces = @([pscustomobject]@{ name = 'pyrevit-mcp-local' }) } }
+        return [pscustomobject]@{ installed = @([pscustomobject]@{ pluginId = (Get-ChatGPTPluginId) }) }
+    }
+    $foundCodexItems = @(Get-ExistingSetup | Where-Object { $_.Kind -in 'Codex', 'ChatGPTPlugin', 'ChatGPTMarketplace' })
+    if (@($foundCodexItems | Where-Object { $_.Kind -eq 'Codex' }).Count -lt 1 -or
+        @($foundCodexItems | Where-Object { $_.Kind -eq 'ChatGPTPlugin' }).Count -ne 1 -or
+        @($foundCodexItems | Where-Object { $_.Kind -eq 'ChatGPTMarketplace' }).Count -ne 1) {
+        throw 'Get-ExistingSetup did not discover Codex and ChatGPT Desktop plugin/marketplace items.'
+    }
+    $removeExisting = Get-ExistingRemovalPlan $foundCodexItems
+    $pluginIdx = -1; $marketIdx = -1
+    for ($idx = 0; $idx -lt $removeExisting.Steps.Count; $idx++) {
+        if ($removeExisting.Steps[$idx].Text -like "*local plugin*") { $pluginIdx = $idx }
+        if ($removeExisting.Steps[$idx].Text -like "*plugin marketplace*") { $marketIdx = $idx }
+    }
+    if ($pluginIdx -lt 0 -or $marketIdx -lt 0 -or $pluginIdx -gt $marketIdx) {
+        throw 'Existing removal plan must remove ChatGPT Desktop plugin before its marketplace.'
+    }
+
     'Client install and clean uninstall test passed.'
 } finally {
     $env:APPDATA = $oldAppData

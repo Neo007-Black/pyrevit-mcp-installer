@@ -24,45 +24,43 @@ def _find_revit_installations():
         base_key_path = r"SOFTWARE\Autodesk\Revit"
         for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
             try:
-                base_key = winreg.OpenKey(hive, base_key_path)
-                i = 0
-                while True:
-                    try:
-                        subkey_name = winreg.EnumKey(base_key, i)
-                        i += 1
-                        # Subkeys are often like "Autodesk Revit 2025"
-                        # Extract the year from the subkey name
-                        year = None
-                        for token in subkey_name.split():
-                            if token.isdigit() and len(token) == 4:
-                                year = token
-                                break
-
-                        if not year:
-                            continue
-
-                        subkey = winreg.OpenKey(base_key, subkey_name)
-                        # Try common value names for install path
-                        for value_name in (
-                            "InstallationLocation",
-                            "InstallPath",
-                            "",
-                        ):
-                            try:
-                                val, _ = winreg.QueryValueEx(
-                                    subkey, value_name
-                                )
-                                if val and os.path.isdir(val):
-                                    exe = os.path.join(val, "Revit.exe")
-                                    if os.path.isfile(exe):
-                                        found[year] = exe
+                with winreg.OpenKey(hive, base_key_path) as base_key:
+                    i = 0
+                    while True:
+                        try:
+                            subkey_name = winreg.EnumKey(base_key, i)
+                            i += 1
+                            # Subkeys are often like "Autodesk Revit 2025"
+                            # Extract the year from the subkey name
+                            year = None
+                            for token in subkey_name.split():
+                                if token.isdigit() and len(token) == 4:
+                                    year = token
                                     break
-                            except OSError:
+
+                            if not year:
                                 continue
-                        winreg.CloseKey(subkey)
-                    except OSError:
-                        break
-                winreg.CloseKey(base_key)
+
+                            with winreg.OpenKey(base_key, subkey_name) as subkey:
+                                # Try common value names for install path
+                                for value_name in (
+                                    "InstallationLocation",
+                                    "InstallPath",
+                                    "",
+                                ):
+                                    try:
+                                        val, _ = winreg.QueryValueEx(
+                                            subkey, value_name
+                                        )
+                                        if val and os.path.isdir(val):
+                                            exe = os.path.join(val, "Revit.exe")
+                                            if os.path.isfile(exe):
+                                                found[year] = exe
+                                            break
+                                    except OSError:
+                                        continue
+                        except OSError:
+                            break
             except OSError:
                 continue
     except ImportError:

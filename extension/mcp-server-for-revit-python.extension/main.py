@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-from socket import timeout
 import logging
 import os
+import re
 import sys
 import httpx
 import anyio
@@ -25,6 +25,12 @@ mcp = FastMCP(
 KEY_FILE = os.path.join(os.environ.get("APPDATA", ""), "pyRevit", "mcp_routes.key")
 # httpx logs full URLs at INFO level, which would put the key in log files.
 logging.getLogger("httpx").setLevel(logging.WARNING)
+_KEY_PARAM_RE = re.compile(r"([?&]key=)[^&\s'\"#]+", re.IGNORECASE)
+
+
+def _sanitize_error(exc: Exception) -> str:
+    msg = str(exc) or type(exc).__name__
+    return _KEY_PARAM_RE.sub(r"\1***", msg)
 
 
 def _with_key(params: Optional[Dict] = None) -> Dict:
@@ -52,7 +58,7 @@ async def revit_image(endpoint: str, ctx: Context = None) -> Union[Image, str]:
     """GET request that returns an Image object"""
     try:
         transport = httpx.AsyncHTTPTransport(http1=True, http2=False)
-        async with httpx.AsyncClient(timeout=60.0, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=60.0, transport=transport, trust_env=False) as client:
             base_url, problem = await sessions.resolve(_with_key)
             if problem:
                 return problem
@@ -67,7 +73,7 @@ async def revit_image(endpoint: str, ctx: Context = None) -> Union[Image, str]:
     except httpx.TimeoutException:
         return "Error: Image export timed out after 60 seconds."
     except Exception as e:
-        msg = str(e) or type(e).__name__
+        msg = _sanitize_error(e)
         return f"Error: {msg}"
 
 
@@ -76,7 +82,7 @@ async def _revit_call(method: str, endpoint: str, data: Dict = None, ctx: Contex
     """Internal function handling all HTTP calls"""
     try:
         transport = httpx.AsyncHTTPTransport(http1=True, http2=False)
-        async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport, trust_env=False) as client:
             # Which Revit to use is decided for every call (see tools/sessions.py).
             base_url, problem = await sessions.resolve(_with_key)
             if problem:
@@ -92,7 +98,7 @@ async def _revit_call(method: str, endpoint: str, data: Dict = None, ctx: Contex
     except httpx.TimeoutException:
         return f"Error: Request timed out after {timeout} seconds. The operation may still be running in Revit."
     except Exception as e:
-        msg = str(e) or type(e).__name__
+        msg = _sanitize_error(e)
         return f"Error: {msg}"
 
 

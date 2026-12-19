@@ -23,6 +23,11 @@ try {
     foreach ($f in $files) {
         if ($f.FullName -match '\\__pycache__\\') { continue }
         $name = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+        if ($name -eq 'assets/app-icon-preview.png') { continue }
+        if ($name -like 'payload/python/Scripts/*.exe') { continue }
+        if ($name -like 'payload/python/DLLs/_test*.pyd') { continue }
+        if ($name -like 'payload/python/Lib/turtledemo/*') { continue }
+        if ($name -like '*.pyc') { continue }
         $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $name, 'Optimal')
     }
 } finally { $zip.Dispose() }

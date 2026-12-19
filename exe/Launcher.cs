@@ -14,8 +14,8 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("pyRevit MCP Installer")]
 [assembly: AssemblyCompany("Tay Zar")]
 [assembly: AssemblyCopyright("Installer by Tay Zar. Bundled software keeps its own licenses.")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 static class Launcher
 {
@@ -56,49 +56,69 @@ static class Launcher
     static bool Unpack(string folder)
     {
         Exception failure = null;
-        var form = new Form { Text = Title, Width = 420, Height = 130, FormBorderStyle = FormBorderStyle.FixedDialog,
-                              MaximizeBox = false, MinimizeBox = false, ControlBox = false, StartPosition = FormStartPosition.CenterScreen };
-        form.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        form.Controls.Add(new Label { Text = "Preparing files, please wait...", Left = 20, Top = 15, Width = 370 });
-        var bar = new ProgressBar { Left = 20, Top = 45, Width = 365, Height = 20, Maximum = 1000 };
-        form.Controls.Add(bar);
-        var worker = new Thread(delegate()
+        bool unpacking = true;
+        using (var form = new Form { Text = Title, Width = 420, Height = 130, FormBorderStyle = FormBorderStyle.FixedDialog,
+                                     MaximizeBox = false, MinimizeBox = false, ControlBox = false, StartPosition = FormStartPosition.CenterScreen })
+        using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath))
         {
-            try
+            if (icon != null) form.Icon = icon;
+            form.FormClosing += delegate(object s, FormClosingEventArgs e) { if (unpacking) e.Cancel = true; };
+            form.Controls.Add(new Label { Text = "Preparing files, please wait...", Left = 20, Top = 15, Width = 370 });
+            var bar = new ProgressBar { Left = 20, Top = 45, Width = 365, Height = 20, Maximum = 1000 };
+            form.Controls.Add(bar);
+            var worker = new Thread(delegate()
             {
-                Directory.CreateDirectory(folder);
-                string root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
-                using (Stream data = Assembly.GetExecutingAssembly().GetManifestResourceStream("setup.zip"))
-                using (var zip = new ZipArchive(data, ZipArchiveMode.Read))
+                try
                 {
-                    long total = 0, done = 0; int shown = 0;
-                    foreach (var e in zip.Entries) total += e.Length;
-                    var buffer = new byte[1 << 20];
-                    foreach (var e in zip.Entries)
+                    Directory.CreateDirectory(folder);
+                    string root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+                    using (Stream data = Assembly.GetExecutingAssembly().GetManifestResourceStream("setup.zip"))
                     {
-                        string target = Path.GetFullPath(Path.Combine(root, e.FullName));
-                        if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe path in package.");
-                        Directory.CreateDirectory(Path.GetDirectoryName(target));
-                        using (Stream from = e.Open())
-                        using (var to = new FileStream(target, FileMode.CreateNew))
+                        if (data == null) throw new InvalidDataException("Embedded setup package is missing.");
+                        using (var zip = new ZipArchive(data, ZipArchiveMode.Read))
                         {
-                            int n;
-                            while ((n = from.Read(buffer, 0, buffer.Length)) > 0)
+                            long total = 0, done = 0; int shown = 0;
+                            foreach (var e in zip.Entries) total += e.Length;
+                            var buffer = new byte[1 << 20];
+                            foreach (var e in zip.Entries)
                             {
-                                to.Write(buffer, 0, n); done += n;
-                                int now = (int)(done * 1000 / Math.Max(1, total));
-                                if (now != shown) { shown = now; form.BeginInvoke((Action)delegate { bar.Value = Math.Min(1000, now); }); }
+                                string target = Path.GetFullPath(Path.Combine(root, e.FullName));
+                                if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Unsafe path in package.");
+                                if (string.IsNullOrEmpty(e.Name)) { Directory.CreateDirectory(target); continue; }
+                                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                                using (Stream from = e.Open())
+                                using (var to = new FileStream(target, FileMode.CreateNew))
+                                {
+                                    int n;
+                                    while ((n = from.Read(buffer, 0, buffer.Length)) > 0)
+                                    {
+                                        to.Write(buffer, 0, n); done += n;
+                                        int now = (int)(done * 1000 / Math.Max(1, total));
+                                        if (now != shown)
+                                        {
+                                            shown = now;
+                                            int val = Math.Min(1000, now);
+                                            if (!form.IsDisposed && form.IsHandleCreated)
+                                            {
+                                                form.BeginInvoke((Action)delegate { if (!bar.IsDisposed) bar.Value = val; });
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-            catch (Exception ex) { failure = ex; }
-            form.BeginInvoke((Action)delegate { form.Close(); });
-        });
-        form.Shown += delegate { worker.Start(); };
-        Application.Run(form);
-        worker.Join();
+                catch (Exception ex) { failure = ex; }
+                if (!form.IsDisposed && form.IsHandleCreated)
+                {
+                    form.BeginInvoke((Action)delegate { unpacking = false; form.Close(); });
+                }
+            });
+            form.Shown += delegate { worker.Start(); };
+            Application.Run(form);
+            worker.Join();
+        }
         if (failure != null) { Show("Could not unpack the setup files.\r\n\r\n" + failure.Message); return false; }
         return true;
     }

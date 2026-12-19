@@ -22,17 +22,20 @@ foreach ($n in $notes) {
 $dir = Join-Path $PSScriptRoot 'assets'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $out = New-Object IO.BinaryWriter ([IO.File]::Create((Join-Path $dir 'startup.wav')))
-$bytes = $count * 2
-$out.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $out.Write([int](36 + $bytes))
-$out.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $out.Write([int]16)
-$out.Write([int16]1); $out.Write([int16]1); $out.Write([int]$rate); $out.Write([int]($rate * 2))
-$out.Write([int16]2); $out.Write([int16]16)
-$out.Write([Text.Encoding]::ASCII.GetBytes('data')); $out.Write([int]$bytes)
-$fade = [int]($rate * 0.15)
-for ($i = 0; $i -lt $count; $i++) {
-    $tail = [Math]::Min(1.0, ($count - $i) / $fade)
-    $v = [Math]::Max(-1.0, [Math]::Min(1.0, $mix[$i] * $volume * $tail))
-    $out.Write([int16]($v * 32767))
+try {
+    $bytes = $count * 2
+    $out.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $out.Write([int](36 + $bytes))
+    $out.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $out.Write([int]16)
+    $out.Write([int16]1); $out.Write([int16]1); $out.Write([int]$rate); $out.Write([int]($rate * 2))
+    $out.Write([int16]2); $out.Write([int16]16)
+    $out.Write([Text.Encoding]::ASCII.GetBytes('data')); $out.Write([int]$bytes)
+    $fade = [int]($rate * 0.15)
+    for ($i = 0; $i -lt $count; $i++) {
+        $tail = [Math]::Min(1.0, ($count - $i) / $fade)
+        $v = [Math]::Max(-1.0, [Math]::Min(1.0, $mix[$i] * $volume * $tail))
+        $out.Write([int16]($v * 32767))
+    }
+} finally {
+    $out.Dispose()
 }
-$out.Close()
 Write-Host "Created $dir\startup.wav"

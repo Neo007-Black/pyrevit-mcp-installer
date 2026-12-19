@@ -59,13 +59,14 @@ function Get-InUseMessage([string]$Folder) {
     $busy = @(Get-ProgramsUsing $Folder)
     if (-not $busy.Count) { return $null }
     $names = @($busy | ForEach-Object { "$($_.ProcessName) (process $($_.Id))" }) -join ', '
-    "pyRevit files are in use by $names. Quit Claude completely (also from the tray), then try again."
+    "pyRevit files are in use by $names. Quit connected AI clients completely (also from the tray), then try again."
 }
 
 function Get-PyRevitVersion([string]$Cli) {
     if (-not (Test-PyRevitInstalled (Split-Path -Parent (Split-Path -Parent $Cli)))) { return $null }
-    $out = & $Cli --version
-    if (($out -join ' ') -match 'v(\d+\.\d+\.\d+\.\d+)') { return $Matches[1] }
+    $r = Invoke-Tool $Cli @('--version') -AllowFailure
+    if ($r.ExitCode -ne 0) { return 'unknown' }
+    if ($r.Output -match 'v(\d+\.\d+\.\d+(?:\.\d+)?)') { return $Matches[1] }
     return 'unknown'
 }
 
@@ -126,6 +127,7 @@ function Get-DesktopConfigPaths {
 # Claude Desktop rewrites its config while running, which would undo our change.
 # (claude.exe from Claude Code has a different path and is not counted.)
 function Test-ClaudeDesktopRunning {
+    if (@(Get-ClaudeDataDirsInUse).Count -gt 0) { return $true }
     [bool]@(Get-Process -Name Claude -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -like '*\WindowsApps\Claude_*' -or $_.Path -like '*\AnthropicClaude\*' }).Count
 }
@@ -180,11 +182,22 @@ function Write-ChatGPTPlugin($Servers) {
         extensions = @{ 'com.openai' = @{ interface = @{ displayName = 'pyRevit MCP'; shortDescription = 'Connect to Revit on this PC'; developerName = 'Tay Zar'; category = 'Productivity'; capabilities = @('Read', 'Write') } } }
     }
     Write-TextAtomic (Join-Path $plugin 'plugin.json') ($manifest | ConvertTo-Json -Depth 12)
+    $mcpPath = Join-Path $plugin 'mcp.json'
     $mcp = [ordered]@{ '$schema' = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'; mcpServers = [ordered]@{} }
+    if (Test-Path -LiteralPath $mcpPath) {
+        try {
+            $existingMcp = Get-Content -LiteralPath $mcpPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($existingMcp.PSObject.Properties['mcpServers']) {
+                foreach ($p in @($existingMcp.mcpServers.PSObject.Properties)) {
+                    $mcp.mcpServers[$p.Name] = $p.Value
+                }
+            }
+        } catch { }
+    }
     foreach ($server in $Servers) {
         $mcp.mcpServers[$server.Name] = [ordered]@{ type = 'stdio'; command = $server.Command; args = @($server.Args) }
     }
-    Write-TextAtomic (Join-Path $plugin 'mcp.json') ($mcp | ConvertTo-Json -Depth 12)
+    Write-TextAtomic $mcpPath ($mcp | ConvertTo-Json -Depth 12)
     $catalog = [ordered]@{
         name = 'pyrevit-mcp-local'
         interface = @{ displayName = 'pyRevit MCP by Tay Zar' }
@@ -203,7 +216,10 @@ function Write-TextAtomic([string]$Path, [string]$Text) {
 
 function Invoke-Tool([string]$File, [string[]]$Arguments, [switch]$AllowFailure) {
     $quoted = foreach ($a in $Arguments) {
-        if ($a -match '\s' -and $a -notmatch '"') { '"' + $a + '"' } else { $a }
+        if ($null -eq $a -or $a -eq '') { '""' }
+        elseif ($a -match '^/[A-Za-z]+=".*"$') { $a }
+        elseif ($a -match '[\s"]') { '"' + ($a -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+        else { $a }
     }
     $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
     try {
@@ -259,7 +275,7 @@ function Get-IniValue([string]$Path, [string]$Section, [string]$Key) {
 # ---------- install state (used by Uninstall) ----------
 function Read-State {
     $path = (Get-Paths).State
-    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); antigravity = @(); chatgptMarketplace = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
+    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); antigravity = @(); chatgptMarketplace = $false; chatgptFolder = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
                          pyrevit = @(); addins = @(); appDataExisted = $null }
     if (Test-Path -LiteralPath $path) {
         $saved = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -506,10 +522,14 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
                 $s = Read-State; $s.extension = $true; Save-State $s
             }
         }
+        $pyDir = Split-Path -Parent $paths.Python
+        if (Get-Process -Name python, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pyDir\*" }) {
+            $problems += 'An AI client is still using the MCP server. Quit connected AI clients completely (also from the tray), then try again.'
+        }
         $steps += New-Step 'Copy portable Python' {
             $to = Split-Path -Parent (Get-Paths).Python
             $r = Invoke-Tool "$env:SystemRoot\System32\robocopy.exe" @((Join-Path $script:Payload 'python'), $to, '/E', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP') -AllowFailure
-            if ($r.ExitCode -ge 8) { throw "Copying Python failed. Close Claude and try again. $($r.Output)" }
+            if ($r.ExitCode -ge 8) { throw "Copying Python failed. Quit connected AI clients and try again. $($r.Output)" }
             $s = Read-State; $s.python = $true; Save-State $s
         }
         $steps += New-Step "Routes: turn on for Revit $($routesYears -join ', '), this computer only (localhost:48884)" {
@@ -536,8 +556,14 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
             foreach ($srv in $servers) {
                 $steps += New-Step "Claude Desktop: add '$($srv.Name)' to $c" {
                     param($d)
-                    if (Set-DesktopServer $d.Path $d.Server.Name $d.Server.Command $d.Server.Args) {
-                        $s = Read-State; $s.desktop = @($s.desktop) + [pscustomobject]@{ path = $d.Path; name = $d.Server.Name }; Save-State $s
+                    if (Set-DesktopServer $d.Path $d.Server.Name $d.Server.Command $d.Server.Args -KeepExisting) {
+                        $s = Read-State
+                        if (-not @($s.desktop | Where-Object { $_.path -eq $d.Path -and $_.name -eq $d.Server.Name }).Count) {
+                            $s.desktop = @($s.desktop) + [pscustomobject]@{ path = $d.Path; name = $d.Server.Name }
+                            Save-State $s
+                        }
+                    } else {
+                        Write-Log "    '$($d.Server.Name)' is already configured for Claude Desktop in $($d.Path). Left as it is."
                     }
                 } @{ Path = $c; Server = $srv }
             }
@@ -556,7 +582,8 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
                         return
                     }
                     Invoke-Tool $d.Claude (@('mcp', 'add', '-s', 'user', $name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
-                    $s = Read-State; $s.code = @($s.code) + $name; Save-State $s
+                    $s = Read-State
+                    if ($s.code -notcontains $name) { $s.code = @($s.code) + $name; Save-State $s }
                 } @{ Claude = $claude; Server = $srv }
             }
         }
@@ -575,7 +602,8 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
                             return
                         }
                         Invoke-Tool $d.Codex (@('mcp', 'add', $d.Server.Name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
-                        $s = Read-State; $s.codex = @($s.codex) + $d.Server.Name; Save-State $s
+                        $s = Read-State
+                        if ($s.codex -notcontains $d.Server.Name) { $s.codex = @($s.codex) + $d.Server.Name; Save-State $s }
                     } @{ Codex = $codex; Server = $srv }
                 }
             }
@@ -588,12 +616,13 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
                         $problems += 'A pyrevit-mcp-local plugin marketplace already exists and was not added by this installer. Remove it manually before choosing ChatGPT Desktop.'
                     }
                 } catch { $problems += "Cannot check Codex plugin marketplaces: $($_.Exception.Message)" }
-                if ((Test-Path -LiteralPath $paths.ChatGPTMarketplace) -and -not $s.chatgptMarketplace) {
+                if ((Test-Path -LiteralPath $paths.ChatGPTMarketplace) -and -not $s.chatgptMarketplace -and -not $s.chatgptFolder) {
                     $problems += "A ChatGPT plugin folder already exists and was not added by this installer: $($paths.ChatGPTMarketplace)"
                 }
                 $steps += New-Step 'ChatGPT Desktop: create a local pyRevit MCP plugin' {
                     param($d)
                     Write-ChatGPTPlugin $d.Servers
+                    $s = Read-State; $s.chatgptFolder = $true; Save-State $s
                 } @{ Servers = $servers }
                 $steps += New-Step 'ChatGPT Desktop: register and install the local plugin' {
                     param($d)
@@ -720,10 +749,12 @@ function Restore-PyRevitSettings([byte[]]$Bytes) {
         return
     }
     if (-not $Bytes) { return }
+    New-Item -ItemType Directory -Force (Split-Path -Parent $paths.Config) | Out-Null
     [IO.File]::WriteAllBytes($paths.Config, $Bytes)
     $line = Get-IniValue $paths.Config 'environment' 'clones'
     if (-not $line) { return }
-    $clones = $line | ConvertFrom-Json
+    try { $clones = $line | ConvertFrom-Json }
+    catch { Write-Log '    NOTE: Could not parse clones setting in pyRevit_config.ini; left as it was.'; return }
     foreach ($c in @($clones.PSObject.Properties)) {
         if (-not (Test-Path -LiteralPath $c.Value)) { $clones.PSObject.Properties.Remove($c.Name) }
     }
@@ -735,7 +766,7 @@ function Complete-Uninstall {
     $s = Read-State
     $left = @($s.desktop).Count + @($s.code).Count + @($s.codex).Count + @($s.antigravity).Count + @($s.pyrevit).Count + @($s.addins).Count
     $data = (Get-Paths).Data
-    if (-not $left -and -not $s.chatgptMarketplace -and -not $s.chatgptPlugin -and -not $s.python -and -not $s.extension -and $null -eq $s.routesBefore -and $null -eq $s.agentBefore) {
+    if (-not $left -and -not $s.chatgptMarketplace -and -not $s.chatgptFolder -and -not $s.chatgptPlugin -and -not $s.python -and -not $s.extension -and $null -eq $s.routesBefore -and $null -eq $s.agentBefore) {
         if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
         Write-Log '    Nothing from this installer is left.'
     } else {
@@ -766,14 +797,14 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
     if (Get-Process -Name Revit -ErrorAction SilentlyContinue) { $problems += 'Revit is running. Save your work and close all Revit windows.' }
     $pyDir = Split-Path -Parent $paths.Python
     if ($RemoveMcp -and $s.python -and (Get-Process -Name python, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pyDir\*" })) {
-        $problems += 'Claude is still using the MCP server. Quit Claude completely (also from the tray) and try again.'
+        $problems += 'An AI client is still using the MCP server. Quit connected AI clients completely (also from the tray) and try again.'
     }
 
     if ($RemoveMcp) {
         if (@($s.desktop).Count -and (Test-ClaudeDesktopRunning)) { $problems += 'Claude Desktop is running. Quit it completely (tray icon, Quit), then try again.' }
         foreach ($d in @($s.desktop)) {
             try { $null = Read-DesktopConfig $d.path } catch { $problems += $_.Exception.Message; continue }
-            $steps += New-Step "Claude Desktop: remove '$($d.name)'" {
+            $steps += New-Step "Claude Desktop: remove '$($d.name)' from $($d.path)" {
                 param($d)
                 Remove-DesktopServer $d.path $d.name
                 $s = Read-State; $s.desktop = @($s.desktop | Where-Object { -not ($_.path -eq $d.path -and $_.name -eq $d.name) }); Save-State $s
@@ -820,15 +851,22 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
                     if (@($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' }).Count) {
                         Invoke-Tool $d @('plugin', 'marketplace', 'remove', 'pyrevit-mcp-local') | Out-Null
                     }
-                    $s = Read-State; $s.chatgptMarketplace = $false; Save-State $s
+                    $s = Read-State; $s.chatgptMarketplace = $false; $s.chatgptFolder = $false; Save-State $s
                     $root = (Get-Paths).ChatGPTMarketplace
                     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
                 } $codex
             }
         }
+        if ($s.chatgptFolder -and -not $s.chatgptMarketplace) {
+            $steps += New-Step 'ChatGPT Desktop: remove the local plugin folder' {
+                $root = (Get-Paths).ChatGPTMarketplace
+                if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+                $s = Read-State; $s.chatgptFolder = $false; Save-State $s
+            }
+        }
         foreach ($a in @($s.antigravity)) {
             try { $null = Read-DesktopConfig $a.path } catch { $problems += $_.Exception.Message; continue }
-            $steps += New-Step "Antigravity: remove '$($a.name)'" {
+            $steps += New-Step "Antigravity: remove '$($a.name)' from $($a.path)" {
                 param($d)
                 Remove-DesktopServer $d.path $d.name
                 $s = Read-State; $s.antigravity = @($s.antigravity | Where-Object { -not ($_.path -eq $d.path -and $_.name -eq $d.name) }); Save-State $s
@@ -837,14 +875,16 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
         if ($null -ne $s.routesBefore) {
             $steps += New-Step 'Put the Routes setting back' {
                 $s = Read-State
-                if ($s.routesBefore -ne 'true') { Set-IniValue (Get-Paths).Config 'routes' 'enabled' 'false' }
+                $ini = (Get-Paths).Config
+                if ($s.routesBefore -ne 'true' -and (Test-Path -LiteralPath $ini)) { Set-IniValue $ini 'routes' 'enabled' 'false' }
                 $s.routesBefore = $null; Save-State $s
             }
         }
         if ($null -ne $s.agentBefore) {
             $steps += New-Step 'Put the built-in MCP setting back' {
                 $s = Read-State
-                if ($s.agentBefore -ne 'true') { Set-IniValue (Get-Paths).Config 'agent' 'enabled' 'false' }
+                $ini = (Get-Paths).Config
+                if ($s.agentBefore -ne 'true' -and (Test-Path -LiteralPath $ini)) { Set-IniValue $ini 'agent' 'enabled' 'false' }
                 $s.agentBefore = $null; Save-State $s
             }
         }

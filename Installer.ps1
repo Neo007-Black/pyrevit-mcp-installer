@@ -9,7 +9,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="pyRevit MCP Installer" Width="760" Height="720" MinWidth="680" MinHeight="600"
+        Title="pyRevit MCP Installer" Width="760" Height="760" MinWidth="680" MinHeight="600"
         WindowStartupLocation="CenterScreen" Background="#F5F6F8" FontFamily="Segoe UI" FontSize="13">
   <Window.Resources>
     <Style TargetType="Button">
@@ -47,7 +47,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
       <Border x:Name="VersionCard" Grid.Row="0" Style="{StaticResource Card}">
         <StackPanel>
           <TextBlock Text="1. Choose Revit versions" Style="{StaticResource Head}"/>
-          <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+          <ScrollViewer MaxHeight="145" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="Versions"/>
           </ScrollViewer>
         </StackPanel>
@@ -137,7 +137,17 @@ $iconFile = Join-Path $PSScriptRoot 'assets\app.ico'
 if (Test-Path -LiteralPath $iconFile) {
     # Read into memory so the file is not locked (the EXE deletes its temporary folder afterwards).
     $iconStream = New-Object IO.MemoryStream (, [IO.File]::ReadAllBytes($iconFile))
-    $window.Icon = [Windows.Media.Imaging.BitmapFrame]::Create($iconStream)
+    try {
+        $bmpIcon = New-Object Windows.Media.Imaging.BitmapImage
+        $bmpIcon.BeginInit()
+        $bmpIcon.CacheOption = [Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+        $bmpIcon.StreamSource = $iconStream
+        $bmpIcon.EndInit()
+        $bmpIcon.Freeze()
+        $window.Icon = $bmpIcon
+    } finally {
+        $iconStream.Dispose()
+    }
 }
 $ui = @{}
 foreach ($n in 'Versions', 'Desktop', 'Code', 'Codex', 'ChatGPT', 'Antigravity', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
@@ -292,14 +302,25 @@ function New-Move([double]$From, [double]$To, [double]$Seconds, [double]$Delay =
     $a
 }
 
+function Stop-SplashSound {
+    if ($script:Sound) {
+        try { $script:Sound.Stop() } catch { }
+        try { $script:Sound.Dispose() } catch { }
+        $script:Sound = $null
+    }
+}
+
 function Close-Splash {
+    if ($script:SplashClosing) { return }
+    $script:SplashClosing = $true
     if ($script:SplashTimer) { $script:SplashTimer.Stop() }
     $fade = New-Move 1 0 0.45
-    $fade.Add_Completed({ $ui.Splash.Visibility = 'Collapsed' })
+    $fade.Add_Completed({ $ui.Splash.Visibility = 'Collapsed'; Stop-SplashSound })
     $ui.Splash.BeginAnimation([Windows.UIElement]::OpacityProperty, $fade)
 }
 
 function Start-Splash([bool]$WithSound) {
+    $script:SplashClosing = $false
     $ui.Splash.Visibility = 'Visible'
     $opacity = [Windows.UIElement]::OpacityProperty
     $out = New-Object Windows.Media.Animation.CubicEase
@@ -326,8 +347,9 @@ function Start-Splash([bool]$WithSound) {
     $script:SplashTimer.Start()
 }
 
-$ui.Splash.Add_MouseLeftButtonUp({ if ($script:Sound) { $script:Sound.Stop() }; Close-Splash })
+$ui.Splash.Add_MouseLeftButtonUp({ Stop-SplashSound; Close-Splash })
 if (-not $NoSplash -and -not $Screenshot) { $window.Add_ContentRendered({ Start-Splash $true }) }
+$window.Add_Closed({ if ($script:SplashTimer) { $script:SplashTimer.Stop() }; Stop-SplashSound })
 
 Set-Mode ([bool]$Uninstall)
 $window.Add_Closing({ param($sender, $e) if ($script:Busy) { $e.Cancel = $true } })
@@ -337,9 +359,10 @@ if ($Screenshot) {
     $window.WindowStartupLocation = 'Manual'; $window.Left = -4000; $window.Top = 0; $window.ShowInTaskbar = $false
     $window.Show(); & $script:Pump
     if ($Existing) { $ui.FromExisting.IsChecked = $true; Set-Source $true } else { Show-Plan (Get-PlanFromUi) }
-    # Pictures for the documentation: no user folder names, and no "close Revit first" lines.
-    $ui.Log.Text = (($ui.Log.Text -split "`r`n" | Where-Object { $_ -notlike 'CANNOT CONTINUE*' }) -join "`r`n").Replace($env:USERPROFILE, 'C:\Users\YourName')
-    foreach ($item in @($ui.Found.Children)) { $item.Content.Text = $item.Content.Text.Replace($env:USERPROFILE, 'C:\Users\YourName') }
+    # Pictures for the documentation: no user folder names, no unique Claude profile IDs, and no "close Revit first" lines.
+    $mask = { param($t) ($t.Replace($env:USERPROFILE, 'C:\Users\YourName')) -replace '(?i)Claude-Data\\claude_[A-Za-z0-9_-]+', 'Claude-Data\claude_example' }
+    $ui.Log.Text = & $mask (($ui.Log.Text -split "`r`n" | Where-Object { $_ -notlike 'CANNOT CONTINUE*' }) -join "`r`n")
+    foreach ($item in @($ui.Found.Children)) { $item.Content.Text = & $mask $item.Content.Text }
     $ui.Log.ScrollToHome(); & $script:Pump; $window.UpdateLayout()
     if ($SplashAt -gt 0) {
         Start-Splash $false
@@ -351,7 +374,8 @@ if ($Screenshot) {
     $bmp.Render($content)
     $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder
     $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bmp))
-    $stream = [IO.File]::Create($Screenshot); $enc.Save($stream); $stream.Close()
+    $stream = [IO.File]::Create($Screenshot)
+    try { $enc.Save($stream) } finally { $stream.Dispose() }
     $window.Close()
     return
 }

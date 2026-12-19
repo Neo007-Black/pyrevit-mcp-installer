@@ -275,97 +275,106 @@ def build_from_spec(active_doc, uidoc, spec):
     result = {"status": "success", "created": 0, "failed": [], "notes": []}
 
     target = spec.get("target", "active")
-    if target == "new":
+    created_new_doc = target == "new"
+    if created_new_doc:
         tpl = _find_template(app, spec.get("template"))
         fdoc = app.NewFamilyDocument(tpl)
         result["notes"].append("New family from template: " + tpl)
     else:
         fdoc = _find_doc(app, active_doc, spec.get("doc_title"))
-    if not fdoc.IsFamilyDocument:
-        raise ValueError("Target document '{}' is not a family document".format(fdoc.Title))
-
-    t = DB.Transaction(fdoc, spec.get("transaction_name", "MCP Family Builder"))
-    t.Start()
     try:
-        if spec.get("category"):
-            cat = spec["category"]
-            bic = getattr(DB.BuiltInCategory, cat if cat.startswith("OST_") else "OST_" + cat)
-            fdoc.OwnerFamily.FamilyCategory = DB.Category.GetCategory(fdoc, bic)
-            result["notes"].append("Category: " + cat)
+        if not fdoc.IsFamilyDocument:
+            raise ValueError("Target document '{}' is not a family document".format(fdoc.Title))
 
-        if spec.get("clear_existing"):
-            ids = [e.Id for e in DB.FilteredElementCollector(fdoc).OfClass(DB.GenericForm)]
-            for i in ids:
-                fdoc.Delete(i)
-            result["notes"].append("Removed {} existing forms".format(len(ids)))
-
-        mats = {}
-        for name, rgb in (spec.get("materials") or {}).items():
-            mats[name] = _get_material(fdoc, name, rgb)
-
-        for idx, el in enumerate(spec.get("elements", [])):
-            label = el.get("name") or "{}#{}".format(el.get("type"), idx)
-            try:
-                ext = _make_element(fdoc, el)
-                mname = el.get("material")
-                if mname:
-                    if mname not in mats:
-                        mats[mname] = _get_material(fdoc, mname)
-                    p = ext.get_Parameter(DB.BuiltInParameter.MATERIAL_ID_PARAM)
-                    if p and not p.IsReadOnly:
-                        p.Set(mats[mname])
-                if el.get("name"):
-                    c = ext.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-                    if c and not c.IsReadOnly:
-                        c.Set(el["name"])
-                result["created"] += 1
-            except Exception as ex:
-                result["failed"].append({"index": idx, "name": label, "error": str(ex)})
-
-        if spec.get("view_setup", True):
-            for v in DB.FilteredElementCollector(fdoc).OfClass(DB.View):
-                if v.IsTemplate:
-                    continue
-                try:
-                    v.DetailLevel = DB.ViewDetailLevel.Fine
-                    v.DisplayStyle = DB.DisplayStyle.ShadingWithEdges
-                except Exception:
-                    pass
-
-        status = t.Commit()
-        result["commit"] = str(status)
-        if status != DB.TransactionStatus.Committed:
-            result["status"] = "error"
-            result["error"] = "Transaction did not commit (status {})".format(status)
-    except Exception:
-        if t.HasStarted() and not t.HasEnded():
-            t.RollBack()
-        raise
-
-    save_path = spec.get("save_path")
-    if save_path:
-        folder = os.path.dirname(save_path)
-        if folder and not os.path.exists(folder):
-            os.makedirs(folder)
-        so = DB.SaveAsOptions()
-        so.OverwriteExistingFile = True
-        fdoc.SaveAs(save_path, so)
-        result["saved_path"] = save_path
-    elif spec.get("save") and fdoc.PathName:
-        fdoc.Save()
-        result["saved_path"] = fdoc.PathName
-
-    if spec.get("open_in_ui") and fdoc.PathName and uidoc is not None:
+        t = DB.Transaction(fdoc, spec.get("transaction_name", "MCP Family Builder"))
+        t.Start()
         try:
-            uidoc.Application.OpenAndActivateDocument(fdoc.PathName)
-            result["notes"].append("Activated in UI")
-        except Exception as ex:
-            result["notes"].append("Could not activate in UI: {}".format(ex))
+            if spec.get("category"):
+                cat = spec["category"]
+                bic = getattr(DB.BuiltInCategory, cat if cat.startswith("OST_") else "OST_" + cat)
+                fdoc.OwnerFamily.FamilyCategory = DB.Category.GetCategory(fdoc, bic)
+                result["notes"].append("Category: " + cat)
 
-    result["document"] = fdoc.Title
-    overall, _ = _extents(fdoc)
-    result["extents_mm"] = overall
-    return result
+            if spec.get("clear_existing"):
+                ids = [e.Id for e in DB.FilteredElementCollector(fdoc).OfClass(DB.GenericForm)]
+                for i in ids:
+                    fdoc.Delete(i)
+                result["notes"].append("Removed {} existing forms".format(len(ids)))
+
+            mats = {}
+            for name, rgb in (spec.get("materials") or {}).items():
+                mats[name] = _get_material(fdoc, name, rgb)
+
+            for idx, el in enumerate(spec.get("elements", [])):
+                label = el.get("name") or "{}#{}".format(el.get("type"), idx)
+                try:
+                    ext = _make_element(fdoc, el)
+                    mname = el.get("material")
+                    if mname:
+                        if mname not in mats:
+                            mats[mname] = _get_material(fdoc, mname)
+                        p = ext.get_Parameter(DB.BuiltInParameter.MATERIAL_ID_PARAM)
+                        if p and not p.IsReadOnly:
+                            p.Set(mats[mname])
+                    if el.get("name"):
+                        c = ext.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+                        if c and not c.IsReadOnly:
+                            c.Set(el["name"])
+                    result["created"] += 1
+                except Exception as ex:
+                    result["failed"].append({"index": idx, "name": label, "error": str(ex)})
+
+            if spec.get("view_setup", True):
+                for v in DB.FilteredElementCollector(fdoc).OfClass(DB.View):
+                    if v.IsTemplate:
+                        continue
+                    try:
+                        v.DetailLevel = DB.ViewDetailLevel.Fine
+                        v.DisplayStyle = DB.DisplayStyle.ShadingWithEdges
+                    except Exception:
+                        pass
+
+            status = t.Commit()
+            result["commit"] = str(status)
+            if status != DB.TransactionStatus.Committed:
+                result["status"] = "error"
+                result["error"] = "Transaction did not commit (status {})".format(status)
+        except Exception:
+            if t.HasStarted() and not t.HasEnded():
+                t.RollBack()
+            raise
+
+        save_path = spec.get("save_path")
+        if save_path:
+            folder = os.path.dirname(save_path)
+            if folder and not os.path.exists(folder):
+                os.makedirs(folder)
+            so = DB.SaveAsOptions()
+            so.OverwriteExistingFile = True
+            fdoc.SaveAs(save_path, so)
+            result["saved_path"] = save_path
+        elif spec.get("save") and fdoc.PathName:
+            fdoc.Save()
+            result["saved_path"] = fdoc.PathName
+
+        if spec.get("open_in_ui") and fdoc.PathName and uidoc is not None:
+            try:
+                uidoc.Application.OpenAndActivateDocument(fdoc.PathName)
+                result["notes"].append("Activated in UI")
+            except Exception as ex:
+                result["notes"].append("Could not activate in UI: {}".format(ex))
+
+        result["document"] = fdoc.Title
+        overall, _ = _extents(fdoc)
+        result["extents_mm"] = overall
+        return result
+    except Exception:
+        if created_new_doc:
+            try:
+                fdoc.Close(False)
+            except Exception:
+                pass
+        raise
 
 
 def snapshot(active_doc, view="iso", doc_title=None, size=1200, direction=None):
@@ -397,28 +406,35 @@ def snapshot(active_doc, view="iso", doc_title=None, size=1200, direction=None):
 
     t = DB.Transaction(fdoc, "MCP snapshot view")
     t.Start()
-    v3 = None
-    for v in DB.FilteredElementCollector(fdoc).OfClass(DB.View3D):
-        if not v.IsTemplate and v.CanBePrinted:
-            v3 = v
-            break
-    if v3 is None:
-        vft = [x for x in DB.FilteredElementCollector(fdoc).OfClass(DB.ViewFamilyType)
-               if x.ViewFamily == DB.ViewFamily.ThreeDimensional][0]
-        v3 = DB.View3D.CreateIsometric(fdoc, vft.Id)
-    v3.SetOrientation(DB.ViewOrientation3D(eye, up, fwd))
     try:
-        v3.DetailLevel = DB.ViewDetailLevel.Fine
-        v3.DisplayStyle = DB.DisplayStyle.ShadingWithEdges
+        v3 = None
+        for v in DB.FilteredElementCollector(fdoc).OfClass(DB.View3D):
+            if not v.IsTemplate and v.CanBePrinted:
+                v3 = v
+                break
+        if v3 is None:
+            vfts = [x for x in DB.FilteredElementCollector(fdoc).OfClass(DB.ViewFamilyType)
+                    if x.ViewFamily == DB.ViewFamily.ThreeDimensional]
+            if not vfts:
+                raise RuntimeError("No 3D ViewFamilyType found in document")
+            v3 = DB.View3D.CreateIsometric(fdoc, vfts[0].Id)
+        v3.SetOrientation(DB.ViewOrientation3D(eye, up, fwd))
+        try:
+            v3.DetailLevel = DB.ViewDetailLevel.Fine
+            v3.DisplayStyle = DB.DisplayStyle.ShadingWithEdges
+        except Exception:
+            pass
+        # Scale to object size so line weights stay thin after zoom-to-fit
+        try:
+            biggest = max(overall["size"]) if overall else 1000.0
+            v3.Scale = max(1, int(round(biggest / 150.0)))
+        except Exception:
+            pass
+        t.Commit()
     except Exception:
-        pass
-    # Scale to object size so line weights stay thin after zoom-to-fit
-    try:
-        biggest = max(overall["size"]) if overall else 1000.0
-        v3.Scale = max(1, int(round(biggest / 150.0)))
-    except Exception:
-        pass
-    t.Commit()
+        if t.HasStarted() and not t.HasEnded():
+            t.RollBack()
+        raise
 
     folder = os.path.join(tempfile.gettempdir(), "RevitMCPExports", "family_builder")
     if not os.path.exists(folder):
@@ -443,8 +459,18 @@ def snapshot(active_doc, view="iso", doc_title=None, size=1200, direction=None):
     pngs = [f for f in os.listdir(folder) if f.lower().endswith(".png")]
     if not pngs:
         raise RuntimeError("Image export produced no file")
-    with open(os.path.join(folder, pngs[0]), "rb") as fh:
-        data = base64.b64encode(fh.read())
+    exported_file = os.path.join(folder, pngs[0])
+    try:
+        with open(exported_file, "rb") as fh:
+            data = base64.b64encode(fh.read())
+    finally:
+        for f in pngs:
+            try:
+                p = os.path.join(folder, f)
+                if os.path.exists(p):
+                    os.remove(p)
+            except Exception as ex:
+                logger.warning("Could not clean up temporary snapshot file: {}".format(ex))
     if not isinstance(data, str):
         data = data.decode("ascii")
     return {"status": "success", "image_data": data, "content_type": "image/png",
