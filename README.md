@@ -2,7 +2,7 @@
 
 *by Tay Zar*
 
-Connect **Claude, Codex, ChatGPT Desktop, or Antigravity** to **Autodesk Revit** with one offline Windows setup file. It installs pyRevit and sets up the selected local MCP connections.
+Connect **Claude, Codex, ChatGPT Desktop, or Antigravity** to **Autodesk Revit** with one Windows setup file. It installs pyRevit and sets up the selected local MCP connections.
 
 > **Tip:** work on a copy of your model first.
 
@@ -17,18 +17,20 @@ Connect **Claude, Codex, ChatGPT Desktop, or Antigravity** to **Autodesk Revit**
 - Connects **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop**, and **Antigravity Desktop, CLI, and IDE**. Select only the clients you use.
 - **Offline install** of pyRevit, Python and Python packages. No `uv` or `pip` needed.
 - **Preview** shows every change before anything happens.
-- **Uninstall** removes what the installer added. A separate, opt-in mode removes setups made another way.
+- **Uninstall** removes recorded MCP settings and keeps the CLI applications. A separate, opt-in mode removes setups made another way.
 - Routes requests require a **secret key**.
 
 ## Quick start
 
 1. Download `PyRevitMCP-Setup.exe` from the **Releases** page.
 2. Save your work, close all Revit windows and **quit the selected AI clients**.
-3. Run the EXE, tick your Revit versions, click **Preview**, then **Install**.
+3. Run the EXE, tick your Revit versions and clients, click **Preview**, then **Install**.
 4. Open Revit with a project, then open your AI client.
 5. Ask: *"List the levels in my Revit model. Read only."*
 
 Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
+
+Starting with v1.2.3, tick **Claude Code**, **Codex CLI** or **Antigravity CLI** to install a missing command and connect it to MCP in one run. Options marked **install online** use WinGet (Windows App Installer) for the current user. Preview lists the packages. Confirmation accepts their package and source agreements. Sign in to each new CLI from a new terminal. Uninstall removes the recorded MCP connections and keeps the CLIs.
 
 ## Requirements
 
@@ -37,7 +39,7 @@ Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 | Windows | Windows 10 or 11, 64-bit |
 | Revit | 2019 or newer, already installed |
 | AI client | Claude Desktop, Claude Code, Codex, ChatGPT Desktop, or Antigravity. ChatGPT Desktop setup uses the Codex CLI |
-| Internet | Not for installing; usually yes for using an AI client |
+| Internet | Required for missing CLI downloads and most AI sessions. Existing clients can be configured offline. |
 | Admin rights | The installer does not ask for them |
 
 ## Which method?
@@ -67,7 +69,7 @@ Results reported by the author, Tay Zar, as of 2026-11-26.
 | Agent MCP set up by this installer | Verified |
 | Revit 2020, 2023, 2025-2027 | Verified |
 | Tools that change the model | Verified |
-| Clean PC, offline | Verified |
+| Offline pyRevit and MCP payload | Verified |
 | Uninstall | Verified |
 
 ## Documentation

@@ -131,18 +131,39 @@ function Test-ClaudeDesktopRunning {
     [bool]@(Get-Process -Name Claude -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -like '*\WindowsApps\Claude_*' -or $_.Path -like '*\AnthropicClaude\*' }).Count
 }
-function Get-ClaudeCode {
-    $cmd = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+function Find-ClientCli([string]$Name, [string]$NativePath) {
+    $cmd = Get-Command "$Name.exe", "$Name.cmd" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
-    $local = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
-    if (Test-Path -LiteralPath $local) { return $local }
-    return $null
+    # The running installer does not inherit WinGet's changes to the user's PATH.
+    foreach ($path in $NativePath, (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$Name.exe")) {
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
 }
-function Get-Codex {
-    $cmd = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+function Get-ClaudeCode { Find-ClientCli 'claude' (Join-Path $env:USERPROFILE '.local\bin\claude.exe') }
+function Get-Codex { Find-ClientCli 'codex' (Join-Path $env:LOCALAPPDATA 'Programs\OpenAI\Codex\bin\codex.exe') }
+function Get-AntigravityCli { Find-ClientCli 'agy' (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe') }
+
+function Get-WinGet {
+    $cmd = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
-    return $null
 }
+
+function Install-ClientCli($Client) {
+    $Client.Path = & $Client.Find
+    if ($Client.Path) { return }
+    try {
+        Invoke-Tool $Client.WinGet @('install', '--id', $Client.Id, '--exact', '--source', 'winget',
+            '--scope', 'user', '--silent', '--disable-interactivity', '--no-upgrade',
+            '--accept-source-agreements', '--accept-package-agreements') | Out-Null
+        $Client.Path = & $Client.Find
+        if (-not $Client.Path) { throw 'Command missing after installation. Reopen setup to refresh PATH.' }
+        $version = Invoke-Tool $Client.Path @('--version')
+        Write-Log "    $($version.StdOut)"
+    } catch {
+        throw "Could not install $($Client.Name) via WinGet ($($Client.Id)). Check internet access and App Installer, then retry. $($_.Exception.Message)"
+    }
+}
+
 function Get-AntigravityConfigPaths {
     $gemini = Join-Path $env:USERPROFILE '.gemini'
     $list = @()
@@ -151,14 +172,21 @@ function Get-AntigravityConfigPaths {
     $hasSharedClient = (Test-Path -LiteralPath $sharedDir -PathType Container) -or
                        (Test-Path -LiteralPath (Join-Path $gemini 'antigravity') -PathType Container) -or
                        (Test-Path -LiteralPath (Join-Path $gemini 'antigravity-cli') -PathType Container) -or
-                       (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe') -PathType Leaf) -or
-                       [bool](Get-Command agy -CommandType Application -ErrorAction SilentlyContinue)
+                       [bool](Get-AntigravityCli)
     if ($hasSharedClient) { $list += Join-Path $sharedDir 'mcp_config.json' }
     $ideDir = Join-Path $gemini 'antigravity-ide'
     if (Test-Path -LiteralPath $ideDir) {
         $list += Join-Path $ideDir 'mcp_config.json'
     }
     return @($list | Sort-Object -Unique)
+}
+
+function Assert-CodexMarketplaceAvailable([string]$Cli) {
+    $marketplaces = Read-CodexJson $Cli @('plugin', 'marketplace', 'list', '--json')
+    $existing = @($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' })
+    if ($existing.Count -and -not (Read-State).chatgptMarketplace) {
+        throw 'A pyrevit-mcp-local plugin marketplace already exists and was not added by this installer. Remove it manually before choosing ChatGPT Desktop.'
+    }
 }
 
 function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
@@ -394,7 +422,7 @@ function Remove-FromUserPath([string]$Pattern) {
 function New-Step([string]$Text, [scriptblock]$Action, $Data) { [pscustomobject]@{ Text = $Text; Action = $Action; Data = $Data } }
 
 # Revit 2019-2020 always use the Routes method. Revit 2021+ can use Agent MCP, Routes, or both.
-function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseCodex = $false, [bool]$UseChatGPT = $false, [bool]$UseAntigravity = $false) {
+function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseCodex = $false, [bool]$UseChatGPT = $false, [bool]$UseAntigravity = $false, [bool]$UseAgy = $false) {
     $paths = Get-Paths
     $installed = @(Get-RevitVersions)
     $modern = @($installed | Where-Object { $_.Kind -eq 'Modern' -and $Years -contains $_.Year } | ForEach-Object { $_.Year })
@@ -450,6 +478,32 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
     $context = @{ Years = $untouched; Snapshot = $null }
 
     $allYears = [int[]]@($installed | Where-Object { $_.Kind -ne 'Unsupported' } | ForEach-Object { $_.Year })
+    # Registration steps share the executable path resolved at install time.
+    $clients = @()
+    if ($UseCode) {
+        $clients += @{ Name = 'Claude Code'; Id = 'Anthropic.ClaudeCode'; Find = { Get-ClaudeCode }; Key = 'code' }
+    }
+    if ($UseCodex -or $UseChatGPT) {
+        $codex = @{ Name = 'Codex'; Id = 'OpenAI.Codex'; Find = { Get-Codex }; Key = 'codex' }
+        $clients += $codex
+    }
+    if ($UseAgy) {
+        $clients += @{ Name = 'Antigravity CLI'; Id = 'Google.AntigravityCLI'; Find = { Get-AntigravityCli } }
+    }
+    foreach ($client in $clients) {
+        $client.Path = & $client.Find
+        if ($client.Path) { continue }
+        $client.WinGet = Get-WinGet
+        if (-not $client.WinGet) {
+            $problems += "To install $($client.Name), install or update App Installer (WinGet) and reopen setup, or untick the client."
+            continue
+        }
+        $steps += New-Step "Download and install $($client.Name) via WinGet ($($client.Id))" {
+            param($d)
+            Install-ClientCli $d
+        } $client
+    }
+
     $steps += New-Step 'Record the current setup (used by Uninstall)' { param($d) Save-Baseline $d } $allYears
     if ($needLegacy -or $needModern) {
         $steps += New-Step 'Remember pyRevit settings of the Revit versions you did not select' {
@@ -569,83 +623,71 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
             }
         }
     }
-    if ($UseCode) {
-        $claude = Get-ClaudeCode
-        if (-not $claude) { $warnings += 'Claude Code was not found. Install it, then run this installer again.' }
-        else {
-            foreach ($srv in $servers) {
-                $steps += New-Step "Claude Code: register '$($srv.Name)'" {
-                    param($d)
-                    $name = $d.Server.Name
-                    if ((Invoke-Tool $d.Claude @('mcp', 'get', $name) -AllowFailure).ExitCode -eq 0) {
-                        Write-Log "    '$name' is already registered. Left as it is."
-                        return
-                    }
-                    Invoke-Tool $d.Claude (@('mcp', 'add', '-s', 'user', $name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
-                    $s = Read-State
-                    if ($s.code -notcontains $name) { $s.code = @($s.code) + $name; Save-State $s }
-                } @{ Claude = $claude; Server = $srv }
-            }
-        }
-    }
-    if ($UseCodex -or $UseChatGPT) {
-        $codex = Get-Codex
-        if (-not $codex) {
-            $problems += 'Codex CLI was not found. Install Codex Desktop or the Codex CLI to connect Codex or ChatGPT Desktop.'
-        } else {
-            if ($UseCodex) {
-                foreach ($srv in $servers) {
-                    $steps += New-Step "Codex: register '$($srv.Name)'" {
-                        param($d)
-                        if ((Invoke-Tool $d.Codex @('mcp', 'get', $d.Server.Name) -AllowFailure).ExitCode -eq 0) {
-                            Write-Log "    '$($d.Server.Name)' is already registered. Left as it is."
-                            return
-                        }
-                        Invoke-Tool $d.Codex (@('mcp', 'add', $d.Server.Name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
-                        $s = Read-State
-                        if ($s.codex -notcontains $d.Server.Name) { $s.codex = @($s.codex) + $d.Server.Name; Save-State $s }
-                    } @{ Codex = $codex; Server = $srv }
+    foreach ($client in $clients) {
+        if (-not $client.Key -or ($client.Key -eq 'codex' -and -not $UseCodex)) { continue }
+        foreach ($srv in $servers) {
+            $steps += New-Step "$($client.Name): register '$($srv.Name)'" {
+                param($d)
+                $name = $d.Server.Name
+                $cli = $d.Client.Path
+                if ((Invoke-Tool $cli @('mcp', 'get', $name) -AllowFailure).ExitCode -eq 0) {
+                    Write-Log "    '$name' is already registered. Left as it is."
+                    return
                 }
-            }
-            if ($UseChatGPT) {
+                $key = $d.Client.Key
+                $prefix = @('mcp', 'add')
+                if ($key -eq 'code') { $prefix += '-s', 'user' }
+                Invoke-Tool $cli ($prefix + @($name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
                 $s = Read-State
-                try {
-                    $marketplaces = Read-CodexJson $codex @('plugin', 'marketplace', 'list', '--json')
-                    $existing = @($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' })
-                    if ($existing.Count -and -not $s.chatgptMarketplace) {
-                        $problems += 'A pyrevit-mcp-local plugin marketplace already exists and was not added by this installer. Remove it manually before choosing ChatGPT Desktop.'
-                    }
-                } catch { $problems += "Cannot check Codex plugin marketplaces: $($_.Exception.Message)" }
-                if ((Test-Path -LiteralPath $paths.ChatGPTMarketplace) -and -not $s.chatgptMarketplace -and -not $s.chatgptFolder) {
-                    $problems += "A ChatGPT plugin folder already exists and was not added by this installer: $($paths.ChatGPTMarketplace)"
+                if ($s[$key] -notcontains $name) {
+                    $s[$key] = @($s[$key]) + $name
+                    Save-State $s
                 }
-                $steps += New-Step 'ChatGPT Desktop: create a local pyRevit MCP plugin' {
-                    param($d)
-                    Write-ChatGPTPlugin $d.Servers
-                    $s = Read-State; $s.chatgptFolder = $true; Save-State $s
-                } @{ Servers = $servers }
-                $steps += New-Step 'ChatGPT Desktop: register and install the local plugin' {
-                    param($d)
-                    $s = Read-State
-                    if (-not $s.chatgptMarketplace) {
-                        Invoke-Tool $d.Codex @('plugin', 'marketplace', 'add', $d.Root) | Out-Null
-                        $s.chatgptMarketplace = $true; Save-State $s
-                    }
-                    $plugins = Read-CodexJson $d.Codex @('plugin', 'list', '--json')
-                    $present = @($plugins.installed | Where-Object { $_.pluginId -eq (Get-ChatGPTPluginId) })
-                    if ($present.Count -and -not $s.chatgptPlugin) {
-                        Write-Log '    Plugin was already installed by another setup. Left as it is.'
-                    } elseif (-not $present.Count) {
-                        Invoke-Tool $d.Codex @('plugin', 'add', (Get-ChatGPTPluginId)) | Out-Null
-                        $s.chatgptPlugin = $true; Save-State $s
-                    }
-                } @{ Codex = $codex; Root = $paths.ChatGPTMarketplace }
-                $warnings += 'ChatGPT Desktop plugin runs only in local chats on this computer. It cannot connect ChatGPT on the web or mobile. Restart ChatGPT Desktop after installation.'
-            }
+            } @{ Client = $client; Server = $srv }
         }
     }
-    if ($UseAntigravity) {
-        $configs = @(Get-AntigravityConfigPaths)
+    if ($UseChatGPT) {
+        $s = Read-State
+        if ($codex.Path) {
+            try { Assert-CodexMarketplaceAvailable $codex.Path }
+            catch { $problems += "Cannot check Codex plugin marketplaces: $($_.Exception.Message)" }
+        } else {
+            $steps += New-Step 'ChatGPT Desktop: check Codex plugin marketplaces' {
+                param($d)
+                Assert-CodexMarketplaceAvailable $d.Path
+            } $codex
+        }
+        if ((Test-Path -LiteralPath $paths.ChatGPTMarketplace) -and -not $s.chatgptMarketplace -and -not $s.chatgptFolder) {
+            $problems += "A ChatGPT plugin folder already exists and was not added by this installer: $($paths.ChatGPTMarketplace)"
+        }
+        $steps += New-Step 'ChatGPT Desktop: create a local pyRevit MCP plugin' {
+            param($d)
+            Write-ChatGPTPlugin $d.Servers
+            $s = Read-State; $s.chatgptFolder = $true; Save-State $s
+        } @{ Servers = $servers }
+        $steps += New-Step 'ChatGPT Desktop: register and install the local plugin' {
+            param($d)
+            $s = Read-State
+            if (-not $s.chatgptMarketplace) {
+                Invoke-Tool $d.Client.Path @('plugin', 'marketplace', 'add', $d.Root) | Out-Null
+                $s.chatgptMarketplace = $true; Save-State $s
+            }
+            $plugins = Read-CodexJson $d.Client.Path @('plugin', 'list', '--json')
+            $present = @($plugins.installed | Where-Object { $_.pluginId -eq (Get-ChatGPTPluginId) })
+            if ($present.Count -and -not $s.chatgptPlugin) {
+                Write-Log '    Plugin was already installed by another setup. Left as it is.'
+            } elseif (-not $present.Count) {
+                Invoke-Tool $d.Client.Path @('plugin', 'add', (Get-ChatGPTPluginId)) | Out-Null
+                $s.chatgptPlugin = $true; Save-State $s
+            }
+        } @{ Client = $codex; Root = $paths.ChatGPTMarketplace }
+        $warnings += 'ChatGPT Desktop plugin runs only in local chats on this computer. It cannot connect ChatGPT on the web or mobile. Restart ChatGPT Desktop after installation.'
+    }
+    if ($UseAntigravity -or $UseAgy) {
+        $configs = @()
+        if ($UseAntigravity) { $configs += Get-AntigravityConfigPaths }
+        if ($UseAgy) { $configs += Join-Path $env:USERPROFILE '.gemini\config\mcp_config.json' }
+        $configs = @($configs | Sort-Object -Unique)
         if (-not $configs.Count) { $warnings += 'Antigravity was not found. Install it, then run this installer again.' }
         foreach ($c in $configs) {
             try { $null = Read-DesktopConfig $c } catch { $problems += $_.Exception.Message; continue }

@@ -1,11 +1,13 @@
 # Packs the installer and payload into one EXE. Uses only tools that ship with Windows.
 # Run Build-Payload.ps1 first.
+param([string]$OutputName = 'PyRevitMCP-Setup.exe')
 $ErrorActionPreference = 'Stop'
+if ($OutputName -notmatch '^[a-zA-Z0-9_.-]+\.exe$') { throw 'Use a plain EXE file name.' }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $root = $PSScriptRoot
 $dist = Join-Path $root 'dist'
 $zipPath = Join-Path $dist 'setup.zip'
-$exe = Join-Path $dist 'PyRevitMCP-Setup.exe'
+$exe = Join-Path $dist $OutputName
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path -LiteralPath $csc)) { throw "C# compiler not found: $csc" }
 foreach ($need in 'payload\pyrevit', 'payload\python\python.exe', 'payload\extension', 'assets\startup.wav', 'assets\app.ico') {

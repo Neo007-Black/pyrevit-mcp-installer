@@ -1,3 +1,11 @@
+# v1.2.3
+
+- Select Claude Code, Codex CLI or Antigravity CLI to install missing clients with WinGet and register the selected pyRevit MCP servers in the same run.
+- Missing CLIs start unchecked. Preview shows the package IDs. Install uses the current Windows account and accepts the listed package and source agreements after confirmation.
+- ChatGPT Desktop can install its Codex CLI dependency. Antigravity CLI can be selected separately from Desktop and IDE.
+- Missing clients require internet access and WinGet (App Installer). Existing clients can be configured offline. Open a new terminal to sign in after installation.
+- Uninstall keeps the CLI applications and removes the recorded MCP connections.
+
 # v1.2.2
 
 ## Security & privacy

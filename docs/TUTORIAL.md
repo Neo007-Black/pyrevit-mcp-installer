@@ -15,7 +15,7 @@
 
 ## Before you start
 
-You need Windows 10 or 11 (64-bit), Revit 2019 or newer, and at least one supported AI client. The ChatGPT Desktop option also needs the Codex CLI.
+You need Windows 10 or 11 (64-bit), Revit 2019 or newer, and either an existing AI client or WinGet and internet access to install a CLI.
 
 Work on a **copy** of your model while you are learning.
 
@@ -79,7 +79,9 @@ An opening animation plays. Click it to skip.
 
 Revit 2019–2020 always use Routes.
 
-**3. Connect AI clients.** Tick any combination of **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop (local plugin)**, and **Antigravity Desktop, CLI & IDE**. Codex gets direct MCP entries in its user configuration. ChatGPT Desktop gets a local plugin installed through the Codex CLI. The plugin also appears in Codex because the two clients share local plugins. Antigravity Desktop and CLI share the MCP entries in `~/.gemini/config/mcp_config.json`. The installer also configures `~/.gemini/antigravity-ide/mcp_config.json` if that IDE configuration folder is present.
+**3. Connect AI clients.** Tick any combination of **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop (local plugin)**, **Antigravity CLI**, and **Antigravity Desktop / IDE**. Codex gets direct MCP entries in its user configuration. ChatGPT Desktop gets a local plugin installed through the Codex CLI. The plugin also appears in Codex because the two clients share local plugins. Antigravity Desktop and CLI share the MCP entries in `~/.gemini/config/mcp_config.json`. The installer also configures `~/.gemini/antigravity-ide/mcp_config.json` if that IDE configuration folder is present.
+
+Options marked **install online** download missing CLIs through WinGet for the current user. Preview lists the package IDs. Selecting ChatGPT Desktop also installs Codex CLI if needed. Confirming installation accepts the WinGet source and package agreements. Open a new terminal after setup and sign in using each new client (`claude`, `codex`, or `agy`). Uninstall keeps the CLI applications.
 
 ChatGPT web and mobile cannot reach this offline local server. Use a local chat in ChatGPT Desktop. Your ChatGPT plan and workspace must allow local plugins; the installer cannot override those settings.
 

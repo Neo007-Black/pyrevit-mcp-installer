@@ -168,6 +168,60 @@ try {
         throw 'Existing removal plan must remove ChatGPT Desktop plugin before its marketplace.'
     }
 
+    # Simulate a clean profile without running any real installers or clients.
+    $script:Bins = @{}
+    $script:Downloads = @()
+    function Get-ClaudeCode { $script:Bins['Anthropic.ClaudeCode'] }
+    function Get-Codex { $script:Bins['OpenAI.Codex'] }
+    function Get-AntigravityCli { $script:Bins['Google.AntigravityCLI'] }
+    function Get-WinGet { 'winget-test.exe' }
+    function Invoke-Tool([string]$File, [string[]]$Arguments, [switch]$AllowFailure) {
+        if ($File -eq 'winget-test.exe') {
+            if ($Arguments[0] -ne 'install' -or $Arguments[1] -ne '--id' -or $Arguments -notcontains '--exact') {
+                throw 'Expected a WinGet install with an exact package ID.'
+            }
+            $id = $Arguments[2]
+            $script:Downloads += $id
+            $script:Bins[$id] = "$id.exe"
+        } elseif (-not $script:Bins.ContainsValue($File)) {
+            throw "Unknown CLI: $File"
+        }
+        $code = if ($Arguments[1] -eq 'get') { 1 } else { 0 }
+        [pscustomobject]@{ ExitCode = $code; StdOut = 'test version' }
+    }
+    Remove-DesktopServer $agSharedConfig pyrevit
+    $selection = @{ Years = @(2025); UseCode = $true; UseCodex = $true; UseAgy = $true }
+    $fresh = Get-InstallPlan @selection
+    $downloadSteps = @($fresh.Steps | Where-Object { $_.Data.WinGet })
+    if ($downloadSteps.Count -ne 3 -or $script:Downloads.Count) { throw 'Preview must only list the three downloads.' }
+    $cliSteps = @($fresh.Steps | Where-Object { $_.Data.WinGet -or $_.Text -match '^(Claude Code|Codex|Antigravity):' })
+    if ($cliSteps.Count -ne 6) { throw 'Expected three installs and three registrations.' }
+    foreach ($step in $cliSteps) { & $step.Action $step.Data }
+    if (($script:Downloads -join ',') -ne 'Anthropic.ClaudeCode,OpenAI.Codex,Google.AntigravityCLI') {
+        throw 'Incorrect WinGet package IDs.'
+    }
+    $state = Read-State
+    if ($state.code -notcontains 'pyrevit' -or $state.codex -notcontains 'pyrevit' -or
+        $state.antigravity.path -notcontains $agSharedConfig) { throw 'Missing first-install MCP connections.' }
+    foreach ($step in $downloadSteps) { & $step.Action $step.Data }
+    if ($script:Downloads.Count -ne 3) { throw 'Retry reinstalled an existing CLI.' }
+    function Get-WinGet { $null }
+    $retry = Get-InstallPlan @selection
+    if ($retry.Problems -match 'WinGet' -or @($retry.Steps | Where-Object { $_.Data.WinGet }).Count) {
+        throw 'Existing clients should work offline.'
+    }
+    $script:Bins.Clear()
+    function Invoke-Tool { throw 'offline test' }
+    try {
+        Invoke-InstallPlan ([pscustomobject]@{ Steps = $cliSteps })
+        throw 'Expected an install failure.'
+    } catch {
+        if ($_.Exception.Message -notlike '*Anthropic.ClaudeCode*offline test*') { throw }
+    }
+    $blocked = Get-InstallPlan @selection
+    if (@($blocked.Problems | Where-Object { $_ -match 'WinGet' }).Count -ne 3) { throw 'Missing WinGet checks.' }
+    $offline = Get-InstallPlan @(2025) $false $false
+    if ($offline.Problems -match 'WinGet') { throw 'Unselected clients must not require WinGet.' }
     'Client install and clean uninstall test passed.'
 } finally {
     $env:APPDATA = $oldAppData

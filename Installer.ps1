@@ -36,7 +36,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
         </Border>
         <StackPanel>
           <TextBlock Text="pyRevit MCP Installer" Foreground="White" FontSize="22" FontWeight="SemiBold"/>
-          <TextBlock Text="Offline setup for Revit 2019 and newer" Foreground="#C3CCE0"/>
+          <TextBlock Text="Revit 2019 and newer  |  Optional CLI downloads" Foreground="#C3CCE0"/>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -69,9 +69,10 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
             <TextBlock Text="3. Connect AI clients" Style="{StaticResource Head}"/>
             <CheckBox x:Name="Desktop" Content="Claude Desktop"/>
             <CheckBox x:Name="Code" Content="Claude Code"/>
-            <CheckBox x:Name="Codex" Content="Codex"/>
+            <CheckBox x:Name="Codex" Content="Codex CLI"/>
             <CheckBox x:Name="ChatGPT" Content="ChatGPT Desktop (local plugin)"/>
-            <CheckBox x:Name="Antigravity" Content="Antigravity Desktop, CLI &amp; IDE"/>
+            <CheckBox x:Name="Agy" Content="Antigravity CLI"/>
+            <CheckBox x:Name="Antigravity" Content="Antigravity Desktop / IDE"/>
           </StackPanel>
         </Border>
       </Grid>
@@ -150,7 +151,7 @@ if (Test-Path -LiteralPath $iconFile) {
     }
 }
 $ui = @{}
-foreach ($n in 'Versions', 'Desktop', 'Code', 'Codex', 'ChatGPT', 'Antigravity', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
+foreach ($n in 'Versions', 'Desktop', 'Code', 'Codex', 'ChatGPT', 'Antigravity', 'Agy', 'Log', 'Switch', 'Preview', 'Install', 'VersionCard', 'Options', 'Agent', 'Routes', 'UninstallCard', 'RemoveMcp', 'RemovePyRevit', 'FromRecord', 'FromExisting', 'RecordPanel', 'ExistingPanel', 'Found', 'Splash', 'Logo', 'Ring', 'SplashTitle', 'SplashName', 'Bar') { $ui[$n] = $window.FindName($n) }
 
 $script:Pump = {
     $frame = New-Object Windows.Threading.DispatcherFrame
@@ -178,16 +179,21 @@ foreach ($v in $found) {
 }
 
 $hasDesktop = @(Get-DesktopConfigPaths).Count -gt 0
-$hasCode = [bool](Get-ClaudeCode)
 $hasCodex = [bool](Get-Codex)
+$hasAgy = [bool](Get-AntigravityCli)
 $hasAntigravity = @(Get-AntigravityConfigPaths).Count -gt 0
-foreach ($pair in @(@($ui.Desktop, $hasDesktop), @($ui.Code, $hasCode), @($ui.Codex, $hasCodex), @($ui.ChatGPT, $hasCodex), @($ui.Antigravity, $hasAntigravity))) {
-    $pair[0].IsChecked = $pair[1]; $pair[0].IsEnabled = $pair[1]
-    if (-not $pair[1]) { $pair[0].Content = "$($pair[0].Content)  (not found on this PC)" }
+foreach ($pair in @(@($ui.Desktop, $hasDesktop), @($ui.Antigravity, $hasAntigravity))) {
+    $pair[0].IsChecked = $pair[1]
+    if (-not $pair[1]) {
+        $pair[0].IsEnabled = $false
+        $pair[0].Content += ' (not found)'
+    }
 }
-# A local plugin is an optional extra connection, so the user selects it explicitly.
-$ui.ChatGPT.IsChecked = $false
-if (-not $hasCodex) { $ui.ChatGPT.Content = 'ChatGPT Desktop (requires Codex CLI)' }
+foreach ($pair in @(@($ui.Code, [bool](Get-ClaudeCode)), @($ui.Codex, $hasCodex), @($ui.Agy, $hasAgy))) {
+    $pair[0].IsChecked = $pair[1]
+    if (-not $pair[1]) { $pair[0].Content += ' (install online)' }
+}
+if (-not $hasCodex) { $ui.ChatGPT.Content = 'ChatGPT Desktop (+ Codex CLI)' }
 
 function Set-Mode([bool]$Removing) {
     $script:Removing = $Removing
@@ -235,7 +241,18 @@ function Get-PlanFromUi {
         return Get-UninstallPlan ([bool]$ui.RemoveMcp.IsChecked) ([bool]$ui.RemovePyRevit.IsChecked)
     }
     $years = [int[]]@($boxes | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
-    Get-InstallPlan $years ([bool]$ui.Desktop.IsChecked) ([bool]$ui.Code.IsChecked) ([bool]$ui.Agent.IsChecked) ([bool]$ui.Routes.IsChecked) ([bool]$ui.Codex.IsChecked) ([bool]$ui.ChatGPT.IsChecked) ([bool]$ui.Antigravity.IsChecked)
+    $selection = @{
+        Years = $years
+        UseDesktop = $ui.Desktop.IsChecked
+        UseCode = $ui.Code.IsChecked
+        ModernAgent = $ui.Agent.IsChecked
+        ModernRoutes = $ui.Routes.IsChecked
+        UseCodex = $ui.Codex.IsChecked
+        UseChatGPT = $ui.ChatGPT.IsChecked
+        UseAntigravity = $ui.Antigravity.IsChecked
+        UseAgy = $ui.Agy.IsChecked
+    }
+    Get-InstallPlan @selection
 }
 function Show-Plan($Plan) {
     $ui.Log.Clear()
@@ -272,6 +289,10 @@ $ui.Install.Add_Click({
         if ($plan.Problems.Count -or -not $plan.Steps.Count) { return }
         $icon = if ($script:Removing) { 'Warning' } else { 'Question' }
         $question = "Apply the $($plan.Steps.Count) steps listed in the window?"
+        $downloads = @($plan.Steps | Where-Object { $_.Data.WinGet } | ForEach-Object { $_.Data.Id })
+        if ($downloads.Count) {
+            $question += "`n`nWinGet will install these packages for your account and accept their package and source agreements:`n" + ($downloads -join "`n")
+        }
         $existing = $script:Removing -and $ui.FromExisting.IsChecked
         if ($existing) {
             $names = @($ui.Found.Children | Where-Object { $_.IsChecked } | ForEach-Object { "- $($_.Tag.Label)" }) -join "`n"

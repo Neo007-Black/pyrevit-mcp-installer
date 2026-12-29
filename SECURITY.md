@@ -26,6 +26,7 @@ Built into pyRevit 7.1. The installer leaves approval on `ask` unless you had al
 
 - The EXE is **not code-signed**. Check its SHA-256 against the release page.
 - It runs without administrator rights and unpacks to a new temporary folder.
+- For missing CLIs, setup requests per-user installs from the WinGet community source. The confirmation lists the selected package IDs and discloses automatic agreement acceptance. WinGet selects the available package version at install time.
 - pyRevit setup files are run only if their SHA-256 and signature check out.
 - The pinned Python packages had no advisories listed by [OSV](https://osv.dev) on the date above. This changes over time.
 
