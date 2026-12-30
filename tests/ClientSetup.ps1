@@ -4,16 +4,18 @@ $ErrorActionPreference = 'Stop'
 $oldAppData = $env:APPDATA
 $oldLocal = $env:LOCALAPPDATA
 $oldProfile = $env:USERPROFILE
+$oldCodexHome = $env:CODEX_HOME
 $sandbox = Join-Path $PSScriptRoot ('client-sandbox-' + [guid]::NewGuid().ToString('N'))
 try {
     $env:APPDATA = Join-Path $sandbox 'roaming'
     $env:LOCALAPPDATA = Join-Path $sandbox 'local'
     $env:USERPROFILE = Join-Path $sandbox 'profile'
+    $env:CODEX_HOME = Join-Path $sandbox 'shared home'
     $agSharedConfig = Join-Path $env:USERPROFILE '.gemini\config\mcp_config.json'
-    New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA, (Join-Path $env:USERPROFILE '.gemini\antigravity-cli') | Out-Null
-    $agCliPaths = @(Get-AntigravityConfigPaths)
-    if ($agCliPaths.Count -ne 1 -or $agCliPaths[0] -ne $agSharedConfig) {
-        throw 'A CLI-only profile should register Antigravity once in the shared config.'
+    New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA, (Join-Path $env:USERPROFILE '.gemini\config') | Out-Null
+    $agDesktopPaths = @(Get-AntigravityConfigPaths)
+    if ($agDesktopPaths.Count -ne 1 -or $agDesktopPaths[0] -ne $agSharedConfig) {
+        throw 'A desktop profile should register Antigravity once in the shared config.'
     }
     New-Item -ItemType Directory -Force (Join-Path $env:USERPROFILE '.gemini\antigravity-ide') | Out-Null
     Write-TextAtomic $agSharedConfig '{"mcpServers":{"other":{"command":"other.exe"}}}'
@@ -21,29 +23,41 @@ try {
     function Get-RevitVersions { [pscustomobject]@{ Year = 2025; Kind = 'Modern' } }
     function Get-PyRevitVersion { '7.1.0.26319' }
     function Get-PyRevitAttachments { @() }
-    function Get-Codex { 'codex-mock.exe' }
-    function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
-        if ($Arguments -contains 'marketplace') { return [pscustomobject]@{ marketplaces = @() } }
-        return [pscustomobject]@{ installed = @() }
-    }
-    $script:Calls = @()
-    $script:McpExists = $false
-    function Invoke-Tool([string]$File, [string[]]$Arguments, [switch]$AllowFailure) {
-        $script:Calls += ,@($Arguments)
-        $code = if ($Arguments[0] -eq 'mcp' -and $Arguments[1] -eq 'get' -and -not $script:McpExists) { 1 } else { 0 }
-        [pscustomobject]@{ ExitCode = $code; Output = '' }
-    }
+    function Get-Codex { throw 'Unexpected Codex CLI lookup' }
+    function Get-ClaudeCode { throw 'Unexpected Claude CLI lookup' }
 
-    $plan = Get-InstallPlan ([int[]]@(2025)) $false $false $true $false $true $true $true
-    $selected = @($plan.Steps | Where-Object { $_.Text -like 'Codex:*' -or $_.Text -like 'ChatGPT Desktop:*' -or $_.Text -like 'Antigravity:*' })
-    if ($selected.Count -ne 5) { throw "Expected 5 client steps, got $($selected.Count)." }
+    # A working Agent installation only needs a desktop registration.
+    $paths = Get-Paths
+    function Get-PyRevitAttachments { [pscustomobject]@{ Year = 2025; Scope = 'User'; Folder = (Get-Paths).ModernHome } }
+    Set-IniValue $paths.Config 'agent' 'enabled' 'true'
+    Set-IniValue $paths.Config 'agent' 'policy' '"ask"'
+    $only = Get-InstallPlan -Years @(2025) -UseOpenAI $true
+    if ($only.Steps.Count -ne 1 -or $only.Steps[0].Text -notlike 'ChatGPT / Codex Desktop:*') {
+        throw "Already configured Revit should only require a desktop entry: $($only.Steps.Text)"
+    }
+    $step = $only.Steps[0]
+    & $step.Action $step.Data
+    $again = Get-InstallPlan -Years @(2025) -UseOpenAI $true
+    if ($again.Steps.Count -or $again.Problems.Count) { throw 'A fully configured desktop must need no changes.' }
+    $undo = Get-UninstallPlan $true $false
+    $undoEntry = @($undo.Steps | Where-Object { $_.Text -like 'ChatGPT / Codex Desktop:*' })[0]
+    & $undoEntry.Action $undoEntry.Data
+    Remove-Item -LiteralPath (Get-OpenAIConfigPath)
+    Set-IniValue $paths.Config 'agent' 'enabled' 'false'
+    $missing = Get-InstallPlan -Years @(2025) -UseOpenAI $true
+    if ($missing.Steps.Count -ne 2 -or $missing.Steps[0].Text -notlike 'Agent MCP:*') { throw 'Missing Agent setup should be included.' }
+    Set-IniValue $paths.Config 'agent' 'enabled' 'true'
+    function Get-PyRevitAttachments { @() }
+    $plan = Get-InstallPlan -Years @(2025) -UseOpenAI $true -UseAntigravity $true
+    $selected = @($plan.Steps | Where-Object { $_.Text -match '^(ChatGPT / Codex Desktop|Antigravity):' })
+    if ($selected.Count -ne 3) { throw "Expected three desktop steps, got $($selected.Count)." }
+    $config = Get-OpenAIConfigPath
+    if ((Test-Path -LiteralPath $config) -or $plan.Steps.Text -match 'WinGet|Claude Code|\bCLI\b') {
+        throw 'Preview must not change config or plan a CLI.'
+    }
     foreach ($step in $selected) { & $step.Action $step.Data }
-
-    $mcpPath = Join-Path (Get-Paths).ChatGPTMarketplace 'plugins\pyrevit-mcp-local\mcp.json'
-    $mcp = Get-Content -LiteralPath $mcpPath -Raw | ConvertFrom-Json
-    if ($mcp.mcpServers.pyrevit.command -ne (Get-Paths).ModernCli -or $mcp.mcpServers.pyrevit.type -ne 'stdio') {
-        throw 'ChatGPT plugin did not point to the installed Agent MCP server.'
-    }
+    $entries = Edit-OpenAIConfig $config 'list'
+    if ($entries.names -notcontains 'pyrevit') { throw 'Missing desktop MCP server.' }
     foreach ($agPath in @(Get-AntigravityConfigPaths)) {
         $ag = Get-Content -LiteralPath $agPath -Raw | ConvertFrom-Json
         if ($ag.mcpServers.pyrevit.command -ne (Get-Paths).ModernCli) {
@@ -51,7 +65,7 @@ try {
         }
     }
     $state = Read-State
-    if (@($state.codex).Count -ne 1 -or @($state.antigravity).Count -ne 2 -or -not $state.chatgptPlugin -or -not $state.chatgptMarketplace) {
+    if (@($state.openai).Count -ne 1 -or @($state.antigravity).Count -ne 2 -or $state.chatgptPlugin -or $state.chatgptMarketplace) {
         throw 'Client installation was not recorded.'
     }
 
@@ -59,11 +73,11 @@ try {
     if ($foundExisting.Count -ne 2) { throw "Expected 2 existing Antigravity items, got $($foundExisting.Count)." }
 
     $remove = Get-UninstallPlan $true $false
-    $clientSteps = @($remove.Steps | Where-Object { $_.Text -like 'Codex:*' -or $_.Text -like 'ChatGPT Desktop:*' -or $_.Text -like 'Antigravity:*' })
-    if ($clientSteps.Count -ne 5) { throw "Expected 5 client removal steps, got $($clientSteps.Count)." }
+    $clientSteps = @($remove.Steps | Where-Object { $_.Text -like 'ChatGPT / Codex Desktop:*' -or $_.Text -like 'Antigravity:*' })
+    if ($clientSteps.Count -ne 3) { throw "Expected 3 client removal steps, got $($clientSteps.Count)." }
     foreach ($step in $clientSteps) { & $step.Action $step.Data }
     $state = Read-State
-    if (@($state.codex).Count -or @($state.antigravity).Count -or $state.chatgptPlugin -or $state.chatgptMarketplace) {
+    if (@($state.openai).Count -or @($state.antigravity).Count -or $state.chatgptPlugin -or $state.chatgptMarketplace) {
         throw 'Client removal was not recorded.'
     }
     foreach ($agPath in @(Get-AntigravityConfigPaths)) {
@@ -79,10 +93,36 @@ try {
     if ($ag.mcpServers.pyrevit.command -ne 'my-pyrevit.exe' -or @( (Read-State).antigravity ).Count) {
         throw 'The installer must leave a manually configured Antigravity pyRevit entry in place.'
     }
-    if (Test-Path -LiteralPath (Get-Paths).ChatGPTMarketplace) { throw 'Plugin folder remains.' }
-    $script:McpExists = $true
-    & $selected[0].Action $selected[0].Data
-    if (@((Read-State).codex).Count) { throw 'An existing Codex entry was incorrectly claimed by the installer.' }
+    if (@((Edit-OpenAIConfig $config 'list').names).Count) { throw 'Desktop server remained.' }
+    if (Test-Path -LiteralPath (Get-Paths).ChatGPTMarketplace) { throw 'Unexpected plugin folder.' }
+    $manual = "# keep this comment\r\n[projects.'test']\r\ntrust_level = 'trusted'\r\n[mcp_servers.pyrevit]\r\ncommand = 'manual.exe'\r\n".Replace('\r\n', [Environment]::NewLine)
+    Write-TextAtomic $config $manual
+    $both = Get-InstallPlan -Years @(2025) -UseOpenAI $true -ModernRoutes $true
+    $openSteps = @($both.Steps | Where-Object { $_.Text -like 'ChatGPT / Codex Desktop:*' })
+    if ($openSteps.Count -ne 1 -or $openSteps[0].Data.Server.Name -ne 'pyrevit-routes') { throw 'Only missing Routes should be added.' }
+    foreach ($step in $openSteps + $openSteps) { & $step.Action $step.Data }
+    $owned = @((Read-State).openai)
+    if ($owned.Count -ne 1 -or $owned[0].name -ne 'pyrevit-routes') { throw 'Existing or duplicate entry claimed.' }
+    $found = @(Get-ExistingSetup | Where-Object { $_.Kind -eq 'OpenAI' })
+    if ($found.Count -ne 2) { throw 'Desktop MCP discovery failed.' }
+    $remove = Get-UninstallPlan $true $false
+    foreach ($step in $remove.Steps | Where-Object { $_.Text -like 'ChatGPT / Codex Desktop:*' }) { & $step.Action $step.Data }
+    if ([IO.File]::ReadAllText($config) -cne $manual) { throw 'Manual settings were changed.' }
+    $null = Edit-OpenAIConfig $config 'add' @{ Name = 'pyrevit-routes'; Command = 'original.exe'; Args = @('server.py') }
+    $changed = [IO.File]::ReadAllText($config).Replace('original.exe', 'edited.exe')
+    Write-TextAtomic $config $changed
+    try {
+        $null = Edit-OpenAIConfig $config 'remove' @{ Name = 'pyrevit-routes'; Command = 'original.exe'; Args = @('server.py') }
+        throw 'Changed registration removed.'
+    } catch {
+        if ($_.Exception.Message -notmatch 'edited after setup') { throw }
+    }
+    if ([IO.File]::ReadAllText($config) -cne $changed) { throw 'Changed registration overwritten.' }
+    Write-TextAtomic $config 'broken = ['
+    $blocked = Get-InstallPlan -Years @(2025) -UseOpenAI $true
+    if (-not ($blocked.Problems -match 'config.toml') -or [IO.File]::ReadAllText($config) -ne 'broken = [') {
+        throw 'Invalid TOML must block the install without changes.'
+    }
 
     # Claude Desktop: preserve manually configured entry and deduplicate recorded state.
     $desktopDir = Join-Path $env:APPDATA 'Claude'
@@ -91,7 +131,7 @@ try {
     Write-TextAtomic $desktopConfig '{"mcpServers":{"pyrevit":{"command":"manual-pyrevit.exe","args":["mcp"]}}}'
     function Get-DesktopConfigPaths { @($desktopConfig) }
     function Test-ClaudeDesktopRunning { $false }
-    $desktopPlan = Get-InstallPlan ([int[]]@(2025)) $true $false $true $true $false $false $false
+    $desktopPlan = Get-InstallPlan -Years @(2025) -UseDesktop $true -ModernRoutes $true
     $desktopSteps = @($desktopPlan.Steps | Where-Object { $_.Text -like 'Claude Desktop:*' })
     if ($desktopSteps.Count -ne 2) { throw "Expected 2 Claude Desktop steps, got $($desktopSteps.Count)." }
     foreach ($step in $desktopSteps) { & $step.Action $step.Data }
@@ -113,48 +153,16 @@ try {
     Remove-DesktopServer $desktopConfig 'pyrevit-routes'
     $state = Read-State; $state.desktop = @(); Save-State $state
 
-    # ChatGPT Desktop: incremental merge keeps prior server entries in mcp.json.
-    $srvAgent = @([pscustomobject]@{ Name = 'pyrevit'; Command = 'agent.exe'; Args = @('mcp') })
-    $srvRoutes = @([pscustomobject]@{ Name = 'pyrevit-routes'; Command = 'python.exe'; Args = @('main.py') })
-    Write-ChatGPTPlugin $srvAgent
-    Write-ChatGPTPlugin $srvRoutes
-    $mergedPath = Join-Path (Get-Paths).ChatGPTMarketplace 'plugins\pyrevit-mcp-local\mcp.json'
-    $merged = Get-Content -LiteralPath $mergedPath -Raw | ConvertFrom-Json
-    if (-not $merged.mcpServers.PSObject.Properties['pyrevit'] -or -not $merged.mcpServers.PSObject.Properties['pyrevit-routes']) {
-        throw 'Write-ChatGPTPlugin did not preserve existing mcpServers entries on incremental install.'
-    }
-    Remove-Item -LiteralPath (Get-Paths).ChatGPTMarketplace -Recurse -Force
-
-    # ChatGPT Desktop: partial failure (folder created, marketplace not registered) must not block retry and cleans up.
-    $partialPlan = Get-InstallPlan ([int[]]@(2025)) $false $false $true $false $false $true $false
-    $createStep = @($partialPlan.Steps | Where-Object { $_.Text -eq 'ChatGPT Desktop: create a local pyRevit MCP plugin' })[0]
-    & $createStep.Action $createStep.Data
-    if (-not (Read-State).chatgptFolder -or -not (Test-Path -LiteralPath (Get-Paths).ChatGPTMarketplace)) {
-        throw 'Partial ChatGPT Desktop plugin folder creation was not recorded.'
-    }
-    $retryPlan = Get-InstallPlan ([int[]]@(2025)) $false $false $true $false $false $true $false
-    if (@($retryPlan.Problems | Where-Object { $_ -like '*ChatGPT plugin folder already exists*' }).Count) {
-        throw 'A partial ChatGPT Desktop folder recorded by this installer must not block retry.'
-    }
-    $savedCodexFn = ${function:Get-Codex}
-    function Get-Codex { $null }
-    $cleanupPlan = Get-UninstallPlan $true $false
-    ${function:Get-Codex} = $savedCodexFn
-    $folderStep = @($cleanupPlan.Steps | Where-Object { $_.Text -eq 'ChatGPT Desktop: remove the local plugin folder' })
-    if ($folderStep.Count -ne 1) { throw 'Expected partial ChatGPT plugin folder cleanup step even without Codex CLI.' }
-    & $folderStep[0].Action $folderStep[0].Data
-    if ((Read-State).chatgptFolder -or (Test-Path -LiteralPath (Get-Paths).ChatGPTMarketplace)) {
-        throw 'Partial ChatGPT plugin folder was not cleaned up.'
-    }
-
+    # A recorded plugin from an older release can still be removed.
+    function Get-Codex { 'codex-mock.exe' }
+    New-Item -ItemType Directory -Force (Get-Paths).ChatGPTMarketplace | Out-Null
     # Existing setup discovery & removal plan for Codex and ChatGPT Desktop plugin/marketplace.
     function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
         if ($Arguments -contains 'marketplace') { return [pscustomobject]@{ marketplaces = @([pscustomobject]@{ name = 'pyrevit-mcp-local' }) } }
         return [pscustomobject]@{ installed = @([pscustomobject]@{ pluginId = (Get-ChatGPTPluginId) }) }
     }
-    $foundCodexItems = @(Get-ExistingSetup | Where-Object { $_.Kind -in 'Codex', 'ChatGPTPlugin', 'ChatGPTMarketplace' })
-    if (@($foundCodexItems | Where-Object { $_.Kind -eq 'Codex' }).Count -lt 1 -or
-        @($foundCodexItems | Where-Object { $_.Kind -eq 'ChatGPTPlugin' }).Count -ne 1 -or
+    $foundCodexItems = @(Get-ExistingSetup | Where-Object { $_.Kind -in 'ChatGPTPlugin', 'ChatGPTMarketplace' })
+    if (@($foundCodexItems | Where-Object { $_.Kind -eq 'ChatGPTPlugin' }).Count -ne 1 -or
         @($foundCodexItems | Where-Object { $_.Kind -eq 'ChatGPTMarketplace' }).Count -ne 1) {
         throw 'Get-ExistingSetup did not discover Codex and ChatGPT Desktop plugin/marketplace items.'
     }
@@ -168,65 +176,12 @@ try {
         throw 'Existing removal plan must remove ChatGPT Desktop plugin before its marketplace.'
     }
 
-    # Simulate a clean profile without running any real installers or clients.
-    $script:Bins = @{}
-    $script:Downloads = @()
-    function Get-ClaudeCode { $script:Bins['Anthropic.ClaudeCode'] }
-    function Get-Codex { $script:Bins['OpenAI.Codex'] }
-    function Get-AntigravityCli { $script:Bins['Google.AntigravityCLI'] }
-    function Get-WinGet { 'winget-test.exe' }
-    function Invoke-Tool([string]$File, [string[]]$Arguments, [switch]$AllowFailure) {
-        if ($File -eq 'winget-test.exe') {
-            if ($Arguments[0] -ne 'install' -or $Arguments[1] -ne '--id' -or $Arguments -notcontains '--exact') {
-                throw 'Expected a WinGet install with an exact package ID.'
-            }
-            $id = $Arguments[2]
-            $script:Downloads += $id
-            $script:Bins[$id] = "$id.exe"
-        } elseif (-not $script:Bins.ContainsValue($File)) {
-            throw "Unknown CLI: $File"
-        }
-        $code = if ($Arguments[1] -eq 'get') { 1 } else { 0 }
-        [pscustomobject]@{ ExitCode = $code; StdOut = 'test version' }
-    }
-    Remove-DesktopServer $agSharedConfig pyrevit
-    $selection = @{ Years = @(2025); UseCode = $true; UseCodex = $true; UseAgy = $true }
-    $fresh = Get-InstallPlan @selection
-    $downloadSteps = @($fresh.Steps | Where-Object { $_.Data.WinGet })
-    if ($downloadSteps.Count -ne 3 -or $script:Downloads.Count) { throw 'Preview must only list the three downloads.' }
-    $cliSteps = @($fresh.Steps | Where-Object { $_.Data.WinGet -or $_.Text -match '^(Claude Code|Codex|Antigravity):' })
-    if ($cliSteps.Count -ne 6) { throw 'Expected three installs and three registrations.' }
-    foreach ($step in $cliSteps) { & $step.Action $step.Data }
-    if (($script:Downloads -join ',') -ne 'Anthropic.ClaudeCode,OpenAI.Codex,Google.AntigravityCLI') {
-        throw 'Incorrect WinGet package IDs.'
-    }
-    $state = Read-State
-    if ($state.code -notcontains 'pyrevit' -or $state.codex -notcontains 'pyrevit' -or
-        $state.antigravity.path -notcontains $agSharedConfig) { throw 'Missing first-install MCP connections.' }
-    foreach ($step in $downloadSteps) { & $step.Action $step.Data }
-    if ($script:Downloads.Count -ne 3) { throw 'Retry reinstalled an existing CLI.' }
-    function Get-WinGet { $null }
-    $retry = Get-InstallPlan @selection
-    if ($retry.Problems -match 'WinGet' -or @($retry.Steps | Where-Object { $_.Data.WinGet }).Count) {
-        throw 'Existing clients should work offline.'
-    }
-    $script:Bins.Clear()
-    function Invoke-Tool { throw 'offline test' }
-    try {
-        Invoke-InstallPlan ([pscustomobject]@{ Steps = $cliSteps })
-        throw 'Expected an install failure.'
-    } catch {
-        if ($_.Exception.Message -notlike '*Anthropic.ClaudeCode*offline test*') { throw }
-    }
-    $blocked = Get-InstallPlan @selection
-    if (@($blocked.Problems | Where-Object { $_ -match 'WinGet' }).Count -ne 3) { throw 'Missing WinGet checks.' }
-    $offline = Get-InstallPlan @(2025) $false $false
-    if ($offline.Problems -match 'WinGet') { throw 'Unselected clients must not require WinGet.' }
-    'Client install and clean uninstall test passed.'
+    'Desktop client setup and uninstall tests passed.'
 } finally {
     $env:APPDATA = $oldAppData
     $env:LOCALAPPDATA = $oldLocal
     $env:USERPROFILE = $oldProfile
+    $env:CODEX_HOME = $oldCodexHome
     if ((Test-Path -LiteralPath $sandbox) -and $sandbox.StartsWith($PSScriptRoot + '\')) {
         Remove-Item -LiteralPath $sandbox -Recurse -Force
     }

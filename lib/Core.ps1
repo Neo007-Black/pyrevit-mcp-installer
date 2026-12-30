@@ -134,45 +134,45 @@ function Test-ClaudeDesktopRunning {
 function Find-ClientCli([string]$Name, [string]$NativePath) {
     $cmd = Get-Command "$Name.exe", "$Name.cmd" -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
-    # The running installer does not inherit WinGet's changes to the user's PATH.
+    # Resolve earlier registrations during uninstall even if PATH changed.
     foreach ($path in $NativePath, (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$Name.exe")) {
         if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
     }
 }
 function Get-ClaudeCode { Find-ClientCli 'claude' (Join-Path $env:USERPROFILE '.local\bin\claude.exe') }
 function Get-Codex { Find-ClientCli 'codex' (Join-Path $env:LOCALAPPDATA 'Programs\OpenAI\Codex\bin\codex.exe') }
-function Get-AntigravityCli { Find-ClientCli 'agy' (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe') }
 
-function Get-WinGet {
-    $cmd = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmd) { return $cmd.Source }
+# ChatGPT and Codex Desktop share the user-level MCP configuration.
+function Get-OpenAIConfigPath {
+    $dir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+    return Join-Path $dir 'config.toml'
 }
 
-function Install-ClientCli($Client) {
-    $Client.Path = & $Client.Find
-    if ($Client.Path) { return }
-    try {
-        Invoke-Tool $Client.WinGet @('install', '--id', $Client.Id, '--exact', '--source', 'winget',
-            '--scope', 'user', '--silent', '--disable-interactivity', '--no-upgrade',
-            '--accept-source-agreements', '--accept-package-agreements') | Out-Null
-        $Client.Path = & $Client.Find
-        if (-not $Client.Path) { throw 'Command missing after installation. Reopen setup to refresh PATH.' }
-        $version = Invoke-Tool $Client.Path @('--version')
-        Write-Log "    $($version.StdOut)"
-    } catch {
-        throw "Could not install $($Client.Name) via WinGet ($($Client.Id)). Check internet access and App Installer, then retry. $($_.Exception.Message)"
+function Edit-OpenAIConfig([string]$Path, [string]$Operation, $Server) {
+    $python = Join-Path $script:Payload 'python\python.exe'
+    $helper = Join-Path $script:Root 'lib\desktop_mcp.py'
+    $arguments = @('-I', '-S', '-B', $helper, $Operation, $Path)
+    if ($Server) {
+        $entry = @{ Name = $Server.Name }
+        if ($Server.Command) {
+            $entry.Command = $Server.Command
+            $entry.Args = @($Server.Args)
+        }
+        $json = $entry | ConvertTo-Json -Compress -Depth 6
+        $arguments += [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
     }
+    $result = Invoke-Tool $python $arguments
+    return ($result.StdOut | ConvertFrom-Json)
 }
 
 function Get-AntigravityConfigPaths {
     $gemini = Join-Path $env:USERPROFILE '.gemini'
     $list = @()
-    # Desktop and CLI both read the global config. Older IDE installs may have their own.
+    # Older IDE installs may have their own config.
     $sharedDir = Join-Path $gemini 'config'
     $hasSharedClient = (Test-Path -LiteralPath $sharedDir -PathType Container) -or
                        (Test-Path -LiteralPath (Join-Path $gemini 'antigravity') -PathType Container) -or
-                       (Test-Path -LiteralPath (Join-Path $gemini 'antigravity-cli') -PathType Container) -or
-                       [bool](Get-AntigravityCli)
+                       (Test-Path -LiteralPath (Join-Path $gemini 'antigravity-desktop') -PathType Container)
     if ($hasSharedClient) { $list += Join-Path $sharedDir 'mcp_config.json' }
     $ideDir = Join-Path $gemini 'antigravity-ide'
     if (Test-Path -LiteralPath $ideDir) {
@@ -181,14 +181,7 @@ function Get-AntigravityConfigPaths {
     return @($list | Sort-Object -Unique)
 }
 
-function Assert-CodexMarketplaceAvailable([string]$Cli) {
-    $marketplaces = Read-CodexJson $Cli @('plugin', 'marketplace', 'list', '--json')
-    $existing = @($marketplaces.marketplaces | Where-Object { $_.name -eq 'pyrevit-mcp-local' })
-    if ($existing.Count -and -not (Read-State).chatgptMarketplace) {
-        throw 'A pyrevit-mcp-local plugin marketplace already exists and was not added by this installer. Remove it manually before choosing ChatGPT Desktop.'
-    }
-}
-
+# Older releases used a plugin. Keep their recorded uninstall path.
 function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
     $result = Invoke-Tool $Cli $Arguments
     $start = $result.StdOut.IndexOf('{')
@@ -197,42 +190,6 @@ function Read-CodexJson([string]$Cli, [string[]]$Arguments) {
 }
 
 function Get-ChatGPTPluginId { 'pyrevit-mcp-local@pyrevit-mcp-local' }
-
-function Write-ChatGPTPlugin($Servers) {
-    $root = (Get-Paths).ChatGPTMarketplace
-    $plugin = Join-Path $root 'plugins\pyrevit-mcp-local'
-    New-Item -ItemType Directory -Force $plugin | Out-Null
-    $manifest = [ordered]@{
-        '$schema' = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
-        name = 'pyrevit-mcp-local'; version = '1.0.0'
-        description = 'Connect local Revit sessions to ChatGPT Desktop using pyRevit MCP.'
-        author = @{ name = 'Tay Zar' }
-        extensions = @{ 'com.openai' = @{ interface = @{ displayName = 'pyRevit MCP'; shortDescription = 'Connect to Revit on this PC'; developerName = 'Tay Zar'; category = 'Productivity'; capabilities = @('Read', 'Write') } } }
-    }
-    Write-TextAtomic (Join-Path $plugin 'plugin.json') ($manifest | ConvertTo-Json -Depth 12)
-    $mcpPath = Join-Path $plugin 'mcp.json'
-    $mcp = [ordered]@{ '$schema' = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'; mcpServers = [ordered]@{} }
-    if (Test-Path -LiteralPath $mcpPath) {
-        try {
-            $existingMcp = Get-Content -LiteralPath $mcpPath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($existingMcp.PSObject.Properties['mcpServers']) {
-                foreach ($p in @($existingMcp.mcpServers.PSObject.Properties)) {
-                    $mcp.mcpServers[$p.Name] = $p.Value
-                }
-            }
-        } catch { }
-    }
-    foreach ($server in $Servers) {
-        $mcp.mcpServers[$server.Name] = [ordered]@{ type = 'stdio'; command = $server.Command; args = @($server.Args) }
-    }
-    Write-TextAtomic $mcpPath ($mcp | ConvertTo-Json -Depth 12)
-    $catalog = [ordered]@{
-        name = 'pyrevit-mcp-local'
-        interface = @{ displayName = 'pyRevit MCP by Tay Zar' }
-        plugins = @([ordered]@{ name = 'pyrevit-mcp-local'; source = @{ source = 'local'; path = './plugins/pyrevit-mcp-local' }; policy = @{ installation = 'AVAILABLE'; authentication = 'ON_USE' }; category = 'Productivity' })
-    }
-    Write-TextAtomic (Join-Path $root '.agents\plugins\marketplace.json') ($catalog | ConvertTo-Json -Depth 12)
-}
 
 # ---------- helpers ----------
 function Write-TextAtomic([string]$Path, [string]$Text) {
@@ -303,12 +260,12 @@ function Get-IniValue([string]$Path, [string]$Section, [string]$Key) {
 # ---------- install state (used by Uninstall) ----------
 function Read-State {
     $path = (Get-Paths).State
-    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); antigravity = @(); chatgptMarketplace = $false; chatgptFolder = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
+    $state = [ordered]@{ desktop = @(); code = @(); codex = @(); openai = @(); antigravity = @(); chatgptMarketplace = $false; chatgptFolder = $false; chatgptPlugin = $false; routesBefore = $null; agentBefore = $null; python = $false; extension = $false
                          pyrevit = @(); addins = @(); appDataExisted = $null }
     if (Test-Path -LiteralPath $path) {
         $saved = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
         foreach ($k in @($state.Keys)) { if ($null -ne $saved.$k) { $state[$k] = $saved.$k } }
-        foreach ($k in 'desktop', 'code', 'codex', 'antigravity', 'pyrevit', 'addins') { $state[$k] = @($state[$k]) }
+        foreach ($k in 'desktop', 'code', 'codex', 'openai', 'antigravity', 'pyrevit', 'addins') { $state[$k] = @($state[$k]) }
     }
     return $state
 }
@@ -422,7 +379,7 @@ function Remove-FromUserPath([string]$Pattern) {
 function New-Step([string]$Text, [scriptblock]$Action, $Data) { [pscustomobject]@{ Text = $Text; Action = $Action; Data = $Data } }
 
 # Revit 2019-2020 always use the Routes method. Revit 2021+ can use Agent MCP, Routes, or both.
-function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseCodex = $false, [bool]$UseChatGPT = $false, [bool]$UseAntigravity = $false, [bool]$UseAgy = $false) {
+function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$ModernAgent = $true, [bool]$ModernRoutes = $false, [bool]$UseOpenAI = $false, [bool]$UseAntigravity = $false) {
     $paths = Get-Paths
     $installed = @(Get-RevitVersions)
     $modern = @($installed | Where-Object { $_.Kind -eq 'Modern' -and $Years -contains $_.Year } | ForEach-Object { $_.Year })
@@ -438,18 +395,47 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
     $modernVersion = Get-PyRevitVersion $paths.ModernCli
     $needModern = $modern.Count -and (-not $modernVersion -or $modernVersion -eq 'unknown' -or [version]$modernVersion -lt [version]'7.0.0.0')
     $needLegacy = $legacy.Count -and -not (Test-PyRevitInstalled $paths.LegacyHome)
+    # ---- what the user already has ----
+    $confirm = @()
+    $attached = @(Get-PyRevitAttachments ([int[]]@($modern + $legacy)))
+    # Reuse a compatible per-user Agent installation at its actual location.
+    # Multiple selected years must use one executable for the shared MCP server.
+    $agentCli = $paths.ModernCli
+    $agentHome = $paths.ModernHome
+    $active = @($attached | Where-Object { $modern -contains $_.Year -and $_.Scope -eq 'User' })
+    $homes = @($active.Folder | Where-Object { $_ } | Sort-Object -Unique)
+    if ($agentYears.Count -and -not $routesYears.Count -and $homes.Count -eq 1 -and $homes[0] -ne $paths.ModernHome) {
+        $candidate = Join-Path $homes[0] 'bin\pyrevit.exe'
+        # Inspect the file without running a command from a third-party add-in.
+        $binary = Get-Item -LiteralPath $candidate -ErrorAction SilentlyContinue
+        $version = $null
+        if ($binary -and $binary.VersionInfo.ProductName -eq 'pyrevit' -and
+            [version]::TryParse($binary.VersionInfo.FileVersion, [ref]$version) -and $version.Major -eq 7 -and
+            (Test-PyRevitInstalled $homes[0]) -and -not @($modern | Where-Object { $active.Year -notcontains $_ }).Count) {
+            $agentCli = $candidate
+            $agentHome = $homes[0]
+            $needModern = $false
+        }
+    }
     foreach ($pair in @(@($needModern, $paths.ModernHome), @($needLegacy, $paths.LegacyHome), @(($needLegacy -and $modernVersion -eq $script:ModernVer), $paths.ModernHome))) {
         if ($pair[0]) { $message = Get-InUseMessage $pair[1]; if ($message -and $problems -notcontains $message) { $problems += $message } }
     }
 
-    # ---- what the user already has ----
-    $confirm = @()
-    $attached = @(Get-PyRevitAttachments ([int[]]@($modern + $legacy)))
+    $ready = @()
+    foreach ($y in @($modern + $legacy)) {
+        $target = if ($modern -contains $y) { $agentHome } else { $paths.LegacyHome }
+        $matchesYear = @($attached | Where-Object { $_.Year -eq $y })
+        if ($matchesYear.Count -eq 1 -and $matchesYear[0].Scope -eq 'User' -and
+            $matchesYear[0].Folder -eq $target -and -not ($needModern -or $needLegacy)) {
+            $ready += $y
+        }
+    }
+    if ($ready.Count) { $warnings += "Reusing pyRevit already attached to Revit $($ready -join ', ')." }
     foreach ($a in @($attached | Where-Object { $_.Scope -eq 'AllUsers' })) {
         $problems += "Revit $($a.Year) already loads a pyRevit installed for all users ($($a.Folder)). Two copies would conflict. Untick Revit $($a.Year), or have an administrator remove that pyRevit first. File: $($a.File)"
     }
     foreach ($a in @($attached | Where-Object { $_.Scope -eq 'User' })) {
-        $ours = if ($modern -contains $a.Year) { $paths.ModernHome } else { $paths.LegacyHome }
+        $ours = if ($modern -contains $a.Year) { $agentHome } else { $paths.LegacyHome }
         if ($a.Folder -ne $ours) {
             $confirm += "Revit $($a.Year) now uses pyRevit in $($a.Folder). It will be switched to $ours. The old folder is not deleted."
         }
@@ -469,6 +455,7 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
         $required += "pyrevit\$($script:LegacyExe)"
         if ($modernVersion -eq $script:ModernVer) { $required += "pyrevit\$($script:ModernExe)" }
     }
+    if ($UseOpenAI) { $required += 'python\python.exe' }
     if ($routesYears.Count) { $required += 'python\python.exe', "extension\$($script:ExtName)\main.py" }
     foreach ($r in ($required | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath (Join-Path $script:Payload $r))) { $problems += "Missing from the package: payload\$r" }
@@ -478,33 +465,9 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
     $context = @{ Years = $untouched; Snapshot = $null }
 
     $allYears = [int[]]@($installed | Where-Object { $_.Kind -ne 'Unsupported' } | ForEach-Object { $_.Year })
-    # Registration steps share the executable path resolved at install time.
-    $clients = @()
-    if ($UseCode) {
-        $clients += @{ Name = 'Claude Code'; Id = 'Anthropic.ClaudeCode'; Find = { Get-ClaudeCode }; Key = 'code' }
+    if ($ready.Count -lt ($modern.Count + $legacy.Count)) {
+        $steps += New-Step 'Record the current setup (used by Uninstall)' { param($d) Save-Baseline $d } $allYears
     }
-    if ($UseCodex -or $UseChatGPT) {
-        $codex = @{ Name = 'Codex'; Id = 'OpenAI.Codex'; Find = { Get-Codex }; Key = 'codex' }
-        $clients += $codex
-    }
-    if ($UseAgy) {
-        $clients += @{ Name = 'Antigravity CLI'; Id = 'Google.AntigravityCLI'; Find = { Get-AntigravityCli } }
-    }
-    foreach ($client in $clients) {
-        $client.Path = & $client.Find
-        if ($client.Path) { continue }
-        $client.WinGet = Get-WinGet
-        if (-not $client.WinGet) {
-            $problems += "To install $($client.Name), install or update App Installer (WinGet) and reopen setup, or untick the client."
-            continue
-        }
-        $steps += New-Step "Download and install $($client.Name) via WinGet ($($client.Id))" {
-            param($d)
-            Install-ClientCli $d
-        } $client
-    }
-
-    $steps += New-Step 'Record the current setup (used by Uninstall)' { param($d) Save-Baseline $d } $allYears
     if ($needLegacy -or $needModern) {
         $steps += New-Step 'Remember pyRevit settings of the Revit versions you did not select' {
             param($d) $d.Snapshot = Get-AddinSnapshot $d.Years } $context
@@ -533,22 +496,28 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
     if ($needLegacy) { $steps += New-Step 'Remove the 6.5.5 folder from your PATH' { Remove-FromUserPath '*pyRevit-6.5.5*' } }
 
     foreach ($y in $legacy) {
+        if ($ready -contains $y) { continue }
         $steps += New-Step "Attach pyRevit 6.5.5 to Revit $y" { param($d) Connect-Clone (Get-Paths).LegacyCli 'pyrevit655' $d } $y
     }
     foreach ($y in $modern) {
+        if ($ready -contains $y) { continue }
         $steps += New-Step "Attach pyRevit 7 to Revit $y" { param($d) Connect-Clone (Get-Paths).ModernCli 'master' $d } $y
     }
 
     $servers = @()
     if ($agentYears.Count) {
-        $steps += New-Step "Agent MCP: turn on for Revit $($agentYears -join ', ') (changes need your approval)" {
-            $ini = (Get-Paths).Config
-            $s = Read-State
-            if ($null -eq $s.agentBefore) { $s.agentBefore = [string](Get-IniValue $ini 'agent' 'enabled'); Save-State $s }
-            Set-IniValue $ini 'agent' 'enabled' 'true'
-            if (-not (Get-IniValue $ini 'agent' 'policy')) { Set-IniValue $ini 'agent' 'policy' '"ask"' }
+        if ((Get-IniValue $paths.Config 'agent' 'enabled') -eq 'true' -and (Get-IniValue $paths.Config 'agent' 'policy')) {
+            $warnings += 'Agent MCP is already enabled. Its approval policy is kept.'
+        } else {
+            $steps += New-Step "Agent MCP: turn on for Revit $($agentYears -join ', ') (changes need your approval)" {
+                $ini = (Get-Paths).Config
+                $s = Read-State
+                if ($null -eq $s.agentBefore) { $s.agentBefore = [string](Get-IniValue $ini 'agent' 'enabled'); Save-State $s }
+                Set-IniValue $ini 'agent' 'enabled' 'true'
+                if (-not (Get-IniValue $ini 'agent' 'policy')) { Set-IniValue $ini 'agent' 'policy' '"ask"' }
+            }
         }
-        $servers += [pscustomobject]@{ Name = 'pyrevit'; Command = $paths.ModernCli; Args = @('mcp') }
+        $servers += [pscustomobject]@{ Name = 'pyrevit'; Command = $agentCli; Args = @('mcp') }
     }
     if ($routesYears.Count) {
         if (Test-Path -LiteralPath $paths.Extension) {
@@ -586,14 +555,21 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
             if ($r.ExitCode -ge 8) { throw "Copying Python failed. Quit connected AI clients and try again. $($r.Output)" }
             $s = Read-State; $s.python = $true; Save-State $s
         }
-        $steps += New-Step "Routes: turn on for Revit $($routesYears -join ', '), this computer only (localhost:48884)" {
-            $ini = (Get-Paths).Config
-            $s = Read-State
-            if ($null -eq $s.routesBefore) { $s.routesBefore = [string](Get-IniValue $ini 'routes' 'enabled'); Save-State $s }
-            Set-IniValue $ini 'routes' 'host' '"localhost"'
-            Set-IniValue $ini 'routes' 'port' '48884'
-            Set-IniValue $ini 'routes' 'core_api' 'false'   # its reload command has no password
-            Set-IniValue $ini 'routes' 'enabled' 'true'
+        if ((Get-IniValue $paths.Config 'routes' 'enabled') -eq 'true' -and
+            (Get-IniValue $paths.Config 'routes' 'host') -eq '"localhost"' -and
+            (Get-IniValue $paths.Config 'routes' 'port') -eq '48884' -and
+            (Get-IniValue $paths.Config 'routes' 'core_api') -eq 'false') {
+            $warnings += 'Routes is already configured on localhost:48884.'
+        } else {
+            $steps += New-Step "Routes: turn on for Revit $($routesYears -join ', '), this computer only (localhost:48884)" {
+                $ini = (Get-Paths).Config
+                $s = Read-State
+                if ($null -eq $s.routesBefore) { $s.routesBefore = [string](Get-IniValue $ini 'routes' 'enabled'); Save-State $s }
+                Set-IniValue $ini 'routes' 'host' '"localhost"'
+                Set-IniValue $ini 'routes' 'port' '48884'
+                Set-IniValue $ini 'routes' 'core_api' 'false'   # its reload command has no password
+                Set-IniValue $ini 'routes' 'enabled' 'true'
+            }
         }
         $servers += [pscustomobject]@{ Name = 'pyrevit-routes'; Command = $paths.Python; Args = @((Join-Path $paths.Extension 'main.py')) }
         $warnings += 'Routes method: with several Revit windows open, tell your AI client which one to use. Routes has no Keep/Discard step, so keep client permission prompts on. Requests need a secret key that Revit creates.'
@@ -623,71 +599,38 @@ function Get-InstallPlan([int[]]$Years, [bool]$UseDesktop, [bool]$UseCode, [bool
             }
         }
     }
-    foreach ($client in $clients) {
-        if (-not $client.Key -or ($client.Key -eq 'codex' -and -not $UseCodex)) { continue }
+    if ($UseOpenAI) {
+        $config = Get-OpenAIConfigPath
+        $entries = $null
+        try { $entries = Edit-OpenAIConfig $config 'list' }
+        catch { $problems += "Cannot check $config. $($_.Exception.Message)" }
+        if ((Read-State).chatgptPlugin) {
+            $warnings += 'A previous ChatGPT plugin is recorded. Disable it in the app if its tools appear twice.'
+        }
         foreach ($srv in $servers) {
-            $steps += New-Step "$($client.Name): register '$($srv.Name)'" {
+            if ($entries.names -ccontains $srv.Name) {
+                $warnings += "ChatGPT / Codex Desktop already has '$($srv.Name)'. Existing settings are kept. Check the command in Settings > MCP servers."
+                continue
+            }
+            $steps += New-Step "ChatGPT / Codex Desktop: add '$($srv.Name)' to $config" {
                 param($d)
-                $name = $d.Server.Name
-                $cli = $d.Client.Path
-                if ((Invoke-Tool $cli @('mcp', 'get', $name) -AllowFailure).ExitCode -eq 0) {
-                    Write-Log "    '$name' is already registered. Left as it is."
+                $result = Edit-OpenAIConfig $d.Path 'add' $d.Server
+                if (-not $result.changed) {
+                    Write-Log "    '$($d.Server.Name)' already exists. Left as it is."
                     return
                 }
-                $key = $d.Client.Key
-                $prefix = @('mcp', 'add')
-                if ($key -eq 'code') { $prefix += '-s', 'user' }
-                Invoke-Tool $cli ($prefix + @($name, '--', $d.Server.Command) + $d.Server.Args) | Out-Null
                 $s = Read-State
-                if ($s[$key] -notcontains $name) {
-                    $s[$key] = @($s[$key]) + $name
-                    Save-State $s
+                $s.openai = @($s.openai | Where-Object { $_.path -ne $d.Path -or $_.name -ne $d.Server.Name })
+                $s.openai += [pscustomobject]@{
+                    path = $d.Path; name = $d.Server.Name; command = $d.Server.Command; args = @($d.Server.Args)
                 }
-            } @{ Client = $client; Server = $srv }
+                Save-State $s
+            } @{ Path = $config; Server = $srv }
         }
+        if ($steps.Text -like 'ChatGPT / Codex Desktop:*') { $warnings += 'Restart ChatGPT or Codex Desktop and check Settings > MCP servers.' }
     }
-    if ($UseChatGPT) {
-        $s = Read-State
-        if ($codex.Path) {
-            try { Assert-CodexMarketplaceAvailable $codex.Path }
-            catch { $problems += "Cannot check Codex plugin marketplaces: $($_.Exception.Message)" }
-        } else {
-            $steps += New-Step 'ChatGPT Desktop: check Codex plugin marketplaces' {
-                param($d)
-                Assert-CodexMarketplaceAvailable $d.Path
-            } $codex
-        }
-        if ((Test-Path -LiteralPath $paths.ChatGPTMarketplace) -and -not $s.chatgptMarketplace -and -not $s.chatgptFolder) {
-            $problems += "A ChatGPT plugin folder already exists and was not added by this installer: $($paths.ChatGPTMarketplace)"
-        }
-        $steps += New-Step 'ChatGPT Desktop: create a local pyRevit MCP plugin' {
-            param($d)
-            Write-ChatGPTPlugin $d.Servers
-            $s = Read-State; $s.chatgptFolder = $true; Save-State $s
-        } @{ Servers = $servers }
-        $steps += New-Step 'ChatGPT Desktop: register and install the local plugin' {
-            param($d)
-            $s = Read-State
-            if (-not $s.chatgptMarketplace) {
-                Invoke-Tool $d.Client.Path @('plugin', 'marketplace', 'add', $d.Root) | Out-Null
-                $s.chatgptMarketplace = $true; Save-State $s
-            }
-            $plugins = Read-CodexJson $d.Client.Path @('plugin', 'list', '--json')
-            $present = @($plugins.installed | Where-Object { $_.pluginId -eq (Get-ChatGPTPluginId) })
-            if ($present.Count -and -not $s.chatgptPlugin) {
-                Write-Log '    Plugin was already installed by another setup. Left as it is.'
-            } elseif (-not $present.Count) {
-                Invoke-Tool $d.Client.Path @('plugin', 'add', (Get-ChatGPTPluginId)) | Out-Null
-                $s.chatgptPlugin = $true; Save-State $s
-            }
-        } @{ Client = $codex; Root = $paths.ChatGPTMarketplace }
-        $warnings += 'ChatGPT Desktop plugin runs only in local chats on this computer. It cannot connect ChatGPT on the web or mobile. Restart ChatGPT Desktop after installation.'
-    }
-    if ($UseAntigravity -or $UseAgy) {
-        $configs = @()
-        if ($UseAntigravity) { $configs += Get-AntigravityConfigPaths }
-        if ($UseAgy) { $configs += Join-Path $env:USERPROFILE '.gemini\config\mcp_config.json' }
-        $configs = @($configs | Sort-Object -Unique)
+    if ($UseAntigravity) {
+        $configs = @(Get-AntigravityConfigPaths)
         if (-not $configs.Count) { $warnings += 'Antigravity was not found. Install it, then run this installer again.' }
         foreach ($c in $configs) {
             try { $null = Read-DesktopConfig $c } catch { $problems += $_.Exception.Message; continue }
@@ -806,7 +749,7 @@ function Restore-PyRevitSettings([byte[]]$Bytes) {
 # Deletes the installer's own folder once there is nothing left to undo.
 function Complete-Uninstall {
     $s = Read-State
-    $left = @($s.desktop).Count + @($s.code).Count + @($s.codex).Count + @($s.antigravity).Count + @($s.pyrevit).Count + @($s.addins).Count
+    $left = @($s.desktop).Count + @($s.code).Count + @($s.codex).Count + @($s.openai).Count + @($s.antigravity).Count + @($s.pyrevit).Count + @($s.addins).Count
     $data = (Get-Paths).Data
     if (-not $left -and -not $s.chatgptMarketplace -and -not $s.chatgptFolder -and -not $s.chatgptPlugin -and -not $s.python -and -not $s.extension -and $null -eq $s.routesBefore -and $null -eq $s.agentBefore) {
         if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
@@ -852,7 +795,17 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
                 $s = Read-State; $s.desktop = @($s.desktop | Where-Object { -not ($_.path -eq $d.path -and $_.name -eq $d.name) }); Save-State $s
             } $d
         }
-        $claude = Get-ClaudeCode
+        foreach ($entry in @($s.openai)) {
+            $steps += New-Step "ChatGPT / Codex Desktop: remove '$($entry.name)' from $($entry.path)" {
+                param($d)
+                $null = Edit-OpenAIConfig $d.path 'remove' $d
+                $s = Read-State
+                $s.openai = @($s.openai | Where-Object { $_.path -ne $d.path -or $_.name -ne $d.name })
+                Save-State $s
+            } $entry
+        }
+        # Only earlier versions recorded CLI registrations and plugin marketplaces.
+        $claude = if (@($s.code).Count) { Get-ClaudeCode }
         if (@($s.code).Count -and -not $claude) { $warnings += "Claude Code was not found. Remove these entries yourself: $($s.code -join ', ')" }
         elseif ($claude) {
             foreach ($n in @($s.code)) {
@@ -863,9 +816,9 @@ function Get-UninstallPlan([bool]$RemoveMcp, [bool]$RemovePyRevit) {
                 } @{ Claude = $claude; Name = $n }
             }
         }
-        $codex = Get-Codex
+        $codex = if (@($s.codex).Count -or $s.chatgptMarketplace -or $s.chatgptPlugin) { Get-Codex }
         if ((@($s.codex).Count -or $s.chatgptMarketplace -or $s.chatgptPlugin) -and -not $codex) {
-            $problems += 'Codex CLI was not found. It is needed to remove Codex MCP entries and the ChatGPT Desktop plugin.'
+            $warnings += 'Previous Codex registrations and plugin settings were kept. Remove them in the desktop app.'
         } elseif ($codex) {
             foreach ($n in @($s.codex)) {
                 $steps += New-Step "Codex: remove '$n'" {

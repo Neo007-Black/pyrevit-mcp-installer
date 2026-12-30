@@ -50,6 +50,7 @@ The result is `dist\PyRevitMCP-Setup.exe` with its SHA-256 in a text file.
 | Path | Purpose |
 |---|---|
 | `Installer.ps1` | Window |
+| `lib\desktop_mcp.py` | Shared ChatGPT / Codex Desktop TOML settings (bundled Python 3.11+) |
 | `lib\Core.ps1` | Install and uninstall logic |
 | `lib\Existing.ps1` | Removal of setups made another way |
 | `extension\` | MCP extension (modified third-party code) |

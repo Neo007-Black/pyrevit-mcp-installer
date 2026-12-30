@@ -37,22 +37,21 @@ function Get-ExistingSetup {
         }
     }
 
-    $claude = Get-ClaudeCode
-    if ($claude) {
-        foreach ($name in $script:McpNames) {
-            if ((Invoke-Tool $claude @('mcp', 'get', $name) -AllowFailure).ExitCode -eq 0) {
-                New-FoundItem 'Code' "Claude Code entry '$name'" @{ Claude = $claude; Name = $name }
+    $config = Get-OpenAIConfigPath
+    if (Test-Path -LiteralPath $config) {
+        try {
+            $entries = Edit-OpenAIConfig $config 'list'
+            foreach ($name in $entries.names) {
+                if ($script:McpNames -contains $name) {
+                    New-FoundItem 'OpenAI' "ChatGPT / Codex Desktop entry '$name' ($config)" @{ Path = $config; Name = $name }
+                }
             }
-        }
+        } catch { Write-Log "NOTE: Cannot check $config. $($_.Exception.Message)" }
     }
 
-    $codex = Get-Codex
+    # Detect the legacy plugin only when its local files exist.
+    $codex = if (Test-Path -LiteralPath $paths.ChatGPTMarketplace) { Get-Codex }
     if ($codex) {
-        foreach ($name in $script:McpNames) {
-            if ((Invoke-Tool $codex @('mcp', 'get', $name) -AllowFailure).ExitCode -eq 0) {
-                New-FoundItem 'Codex' "Codex entry '$name'" @{ Codex = $codex; Name = $name }
-            }
-        }
         try {
             $plugins = Read-CodexJson $codex @('plugin', 'list', '--json')
             $pluginId = Get-ChatGPTPluginId
@@ -114,11 +113,11 @@ function Get-ExistingRemovalPlan($Items) {
         try { $null = Read-DesktopConfig $i.Data.Path } catch { $problems += $_.Exception.Message; continue }
         $steps += New-Step "Remove $($i.Label)" { param($d) Remove-DesktopServer $d.Path $d.Name } $i.Data
     }
-    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Code' })) {
-        $steps += New-Step "Remove $($i.Label)" { param($d) Invoke-Tool $d.Claude @('mcp', 'remove', '-s', 'user', $d.Name) | Out-Null } $i.Data
-    }
-    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'Codex' })) {
-        $steps += New-Step "Remove $($i.Label)" { param($d) Invoke-Tool $d.Codex @('mcp', 'remove', $d.Name) | Out-Null } $i.Data
+    foreach ($i in @($Items | Where-Object { $_.Kind -eq 'OpenAI' })) {
+        $steps += New-Step "Remove $($i.Label)" {
+            param($d)
+            $null = Edit-OpenAIConfig $d.Path 'remove' $d
+        } $i.Data
     }
     foreach ($i in @($Items | Where-Object { $_.Kind -eq 'ChatGPTPlugin' })) {
         $steps += New-Step "Remove $($i.Label)" { param($d) Invoke-Tool $d.Codex @('plugin', 'remove', $d.PluginId) | Out-Null } $i.Data

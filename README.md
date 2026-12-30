@@ -14,10 +14,10 @@ Connect **Claude, Codex, ChatGPT Desktop, or Antigravity** to **Autodesk Revit**
 
 - Pick the **Revit versions** to set up (2019 and newer).
 - Two connection methods: **Agent MCP** (built into pyRevit 7.1) and **Routes** (MCP extension).
-- Connects **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop**, and **Antigravity Desktop, CLI, and IDE**. Select only the clients you use.
+- Connects **Claude Desktop**, **ChatGPT / Codex Desktop** and **Antigravity Desktop / IDE**. Select only the clients you use.
 - **Offline install** of pyRevit, Python and Python packages. No `uv` or `pip` needed.
 - **Preview** shows every change before anything happens.
-- **Uninstall** removes recorded MCP settings and keeps the CLI applications. A separate, opt-in mode removes setups made another way.
+- **Uninstall** removes recorded MCP settings. A separate, opt-in mode removes setups made another way.
 - Routes requests require a **secret key**.
 
 ## Quick start
@@ -30,7 +30,7 @@ Connect **Claude, Codex, ChatGPT Desktop, or Antigravity** to **Autodesk Revit**
 
 Full instructions with pictures: **[Step-by-step tutorial](docs/TUTORIAL.md)**
 
-Starting with v1.2.3, tick **Claude Code**, **Codex CLI** or **Antigravity CLI** to install a missing command and connect it to MCP in one run. Options marked **install online** use WinGet (Windows App Installer) for the current user. Preview lists the packages. Confirmation accepts their package and source agreements. Sign in to each new CLI from a new terminal. Uninstall removes the recorded MCP connections and keeps the CLIs.
+Install and open your desktop apps once before running setup. Setup writes MCP settings directly and requires no separate AI command-line tools.
 
 ## Requirements
 
@@ -38,8 +38,8 @@ Starting with v1.2.3, tick **Claude Code**, **Codex CLI** or **Antigravity CLI**
 |---|---|
 | Windows | Windows 10 or 11, 64-bit |
 | Revit | 2019 or newer, already installed |
-| AI client | Claude Desktop, Claude Code, Codex, ChatGPT Desktop, or Antigravity. ChatGPT Desktop setup uses the Codex CLI |
-| Internet | Required for missing CLI downloads and most AI sessions. Existing clients can be configured offline. |
+| AI client | Claude Desktop, ChatGPT Desktop, Codex Desktop or Antigravity Desktop / IDE |
+| Internet | Setup works offline. Most AI sessions require a connection. |
 | Admin rights | The installer does not ask for them |
 
 ## Which method?
@@ -53,9 +53,7 @@ Starting with v1.2.3, tick **Claude Code**, **Codex CLI** or **Antigravity CLI**
 | Several Revit sessions | Choose the session in your AI client | Choose the session in your AI client (v1.1.0 and later) |
 | Server name | `pyrevit` | `pyrevit-routes` |
 
-ChatGPT uses a **local desktop plugin**. It works in local ChatGPT Desktop chats on this PC; it does not connect ChatGPT web or mobile. The installer adds a local plugin marketplace through the Codex CLI. Codex can also receive direct MCP entries. The plugin may also appear in Codex because both apps share local plugins. See the [tutorial](docs/TUTORIAL.md) for checks.
-
-The Codex and ChatGPT Desktop options are available in v1.2.0 and later. Antigravity Desktop, CLI, and IDE support is available in v1.2.1 and later.
+ChatGPT and Codex Desktop share one [MCP configuration](https://developers.openai.com/codex/mcp/). Selecting **ChatGPT / Codex Desktop** adds the selected servers once. Restart the app and open **Settings > MCP servers** to check the connection.
 
 ## Test status
 
@@ -65,7 +63,7 @@ Results reported by the author, Tay Zar, as of 2026-11-26.
 |---|---|
 | Routes on Revit 2019 | Verified |
 | Routes on Revit 2024 | Verified |
-| Claude Desktop and Claude Code | Verified |
+| Claude Desktop | Verified |
 | Agent MCP set up by this installer | Verified |
 | Revit 2020, 2023, 2025-2027 | Verified |
 | Tools that change the model | Verified |

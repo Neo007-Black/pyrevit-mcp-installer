@@ -15,11 +15,13 @@
 
 ## Before you start
 
-You need Windows 10 or 11 (64-bit), Revit 2019 or newer, and either an existing AI client or WinGet and internet access to install a CLI.
+You need Windows 10 or 11 (64-bit), Revit 2019 or newer and a supported desktop app. Open the app once before setup.
 
 Work on a **copy** of your model while you are learning.
 
 ## If you already have pyRevit
+
+To add only ChatGPT Desktop, select the Revit years you use, keep **Agent MCP** for Revit 2021 or newer, and tick only **ChatGPT / Codex Desktop** under AI clients. Click **Preview**. If pyRevit 7 is already attached and Agent is configured, only the missing shared desktop entry is added. If Preview lists an upgrade or a switch, review the affected year and folder before installing.
 
 You can usually keep it. The installer checks which pyRevit each Revit version loads, and **Preview** tells you what will change.
 
@@ -30,7 +32,8 @@ You can usually keep it. The installer checks which pyRevit each Revit version l
 | An older pyRevit in `%APPDATA%\pyRevit-Master` | Revit 2019-2020 only | Kept; a separate 6.5.5 is installed. Check Preview for notes |
 | pyRevit in `%APPDATA%\pyRevit-6.5.5` | Revit 2019-2020 | Reused |
 | pyRevit 7.x only | Revit 2019-2020 | 6.5.5 is added for those versions |
-| pyRevit in another folder of your user account | Any ticked version | That version switches to the installer's pyRevit. The old folder is not deleted |
+| pyRevit 7 in another folder, attached to all selected years | Agent only | Reuses the shared per-user installation |
+| Other pyRevit folder in your account | Any ticked version | That version switches to the installer's pyRevit. The old folder is not deleted |
 | pyRevit installed **for all users** | A version that loads it | **Blocked.** Untick the version, or ask an administrator to remove that pyRevit |
 
 Revit versions you do not tick keep their current pyRevit. Your other extensions are not removed. With the Routes method, the installer changes the Routes settings to `localhost`, port 48884, with the core API off.
@@ -79,11 +82,9 @@ An opening animation plays. Click it to skip.
 
 Revit 2019–2020 always use Routes.
 
-**3. Connect AI clients.** Tick any combination of **Claude Desktop**, **Claude Code**, **Codex**, **ChatGPT Desktop (local plugin)**, **Antigravity CLI**, and **Antigravity Desktop / IDE**. Codex gets direct MCP entries in its user configuration. ChatGPT Desktop gets a local plugin installed through the Codex CLI. The plugin also appears in Codex because the two clients share local plugins. Antigravity Desktop and CLI share the MCP entries in `~/.gemini/config/mcp_config.json`. The installer also configures `~/.gemini/antigravity-ide/mcp_config.json` if that IDE configuration folder is present.
+**3. Connect AI clients.** Select **Claude Desktop**, **ChatGPT / Codex Desktop**, or **Antigravity Desktop / IDE**. You can select several. Setup writes local MCP settings directly and works offline.
 
-Options marked **install online** download missing CLIs through WinGet for the current user. Preview lists the package IDs. Selecting ChatGPT Desktop also installs Codex CLI if needed. Confirming installation accepts the WinGet source and package agreements. Open a new terminal after setup and sign in using each new client (`claude`, `codex`, or `agy`). Uninstall keeps the CLI applications.
-
-ChatGPT web and mobile cannot reach this offline local server. Use a local chat in ChatGPT Desktop. Your ChatGPT plan and workspace must allow local plugins; the installer cannot override those settings.
+ChatGPT and Codex Desktop share one selection and one user configuration file. Setup uses %USERPROFILE%\.codex\config.toml or the config.toml in CODEX_HOME if set. Close both apps before applying changes. Existing server names are preserved. If you used the older ChatGPT plugin and see duplicate tools, disable that plugin in the app.
 
 ## Step 5: Preview and install
 
@@ -102,19 +103,9 @@ ChatGPT web and mobile cannot reach this offline local server. Use a local chat 
 
 **Claude Desktop:** open **Settings**, then the desktop-app page that shows **Local MCP servers** (its name differs between versions). You should see your entry. It does not appear in the online Connectors list.
 
-**Claude Code:**
+**ChatGPT / Codex Desktop:** restart the app and open **Settings > MCP servers**. Look for `pyrevit` or `pyrevit-routes`. Use a local session on the Revit computer.
 
-```powershell
-claude mcp list
-```
-
-Your entry should show **Connected**.
-
-**Codex:** run `codex mcp list`. The chosen method appears as `pyrevit` or `pyrevit-routes`.
-
-**ChatGPT Desktop:** after restarting, open Plugins and find **pyRevit MCP** under the local **pyRevit MCP by Tay Zar** marketplace. In a local chat, ask it to list Revit sessions or levels. If your ChatGPT workspace does not allow local plugins, use Codex or Claude instead.
-
-**Antigravity:** in the desktop app, open **Customizations → Installed → MCP Servers** and look for `pyrevit` or `pyrevit-routes`. In the CLI, run `agy mcp list` to check the registration or open `/mcp` inside a session to check its connection status.
+**Antigravity:** open **Customizations > Installed > MCP Servers** to check the selected servers.
 
 ## Step 8: First prompts
 
@@ -151,7 +142,7 @@ Close Revit, quit connected AI clients, run the EXE and click **Uninstall...**. 
 
 ![Uninstall](images/uninstall.png)
 
-- **MCP setup:** client entries, local ChatGPT plugin, settings, extension and portable Python.
+- **MCP setup:** client entries, settings, extension and portable Python.
 - **Also remove pyRevit:** also removes pyRevit versions this installer installed, and puts Revit back as before.
 
 ### Remove existing setup (installed another way)
